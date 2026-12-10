@@ -1,0 +1,33 @@
+{
+  "name": "human-hub-research-paper",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+      "start": "tsx src/main.ts",
+      "build": "tsc --noEmit && tsc",
+      "start:prod": "node dist/main.js"
+    },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.28.0",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.28.0",
+  "type": "module",
+  "dependencies": {
+    "crawlee": "^4.0.0",
+    "playwright": "^1.65.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
