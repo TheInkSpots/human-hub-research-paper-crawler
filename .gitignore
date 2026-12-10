@@ -155,3 +155,8 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Academic crawler local auth, queues, and downloaded research corpus (root-only)
+/auth/
+/storage/
+/data/

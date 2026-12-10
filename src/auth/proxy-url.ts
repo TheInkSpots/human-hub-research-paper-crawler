@@ -1,0 +1,135 @@
+const CUHK_PROXY_HOST_PATTERN = /^(?:(?<encodedHost>.+?)\.)?easyaccess\d*\.lib\.cuhk\.edu\.hk$/i;
+
+/**
+ * Known hyphenated host mappings for publishers whose canonical domain contains hyphens,
+ * or standard academic hosts for exact lookup during EZproxy host restoration.
+ */
+const KNOWN_CANONICAL_HOSTS: Record<string, string> = {
+    'www-cambridge-org': 'www.cambridge.org',
+    'cambridge-org': 'cambridge.org',
+    'academic-oup-com': 'academic.oup.com',
+    'muse-jhu-edu': 'muse.jhu.edu',
+    'www-jstor-org': 'www.jstor.org',
+    'jstor-org': 'jstor.org',
+    'www-sciencedirect-com': 'www.sciencedirect.com',
+    'sciencedirect-com': 'sciencedirect.com',
+    'www-proquest-com': 'www.proquest.com',
+    'proquest-com': 'proquest.com',
+    'ehrafarchaeology-yale-edu': 'ehrafarchaeology.yale.edu',
+    'www-pdcnet-org': 'www.pdcnet.org',
+    'pdcnet-org': 'pdcnet.org',
+    'brill-com': 'brill.com',
+    'www-degruyter-com': 'www.degruyter.com',
+    'www-degruyterbrill-com': 'www.degruyterbrill.com',
+    'link-springer-com': 'link.springer.com',
+    'www-tandfonline-com': 'www.tandfonline.com',
+    'onlinelibrary-wiley-com': 'onlinelibrary.wiley.com',
+    'journals-sagepub-com': 'journals.sagepub.com',
+    'journals-uchicago-edu': 'journals.uchicago.edu',
+};
+
+/**
+ * Checks whether a hostname belongs to CUHK Easy Access (EZproxy).
+ */
+export function isCuhkProxyHost(hostname: string): boolean {
+    return CUHK_PROXY_HOST_PATTERN.test(hostname.toLowerCase());
+}
+
+/**
+ * Rewrites a canonical publisher URL through the CUHK Easy Access proxy login prefix.
+ * If the URL is already proxied or points to CUHK Library itself, returns it unchanged.
+ */
+export function toCuhkEasyAccessUrl(canonicalUrl: string, proxyPrefix: string): string {
+    const parsed = new URL(canonicalUrl);
+    if (isCuhkProxyHost(parsed.hostname)) {
+        return canonicalUrl;
+    }
+    if (parsed.hostname.endsWith('.lib.cuhk.edu.hk') || parsed.hostname === 'lib.cuhk.edu.hk') {
+        return canonicalUrl;
+    }
+    return `${proxyPrefix}${encodeURIComponent(canonicalUrl)}`;
+}
+
+/**
+ * Ensures ProQuest URLs carry CUHK's institutional accountid parameter when applicable.
+ */
+export function ensureProquestAccountId(urlString: string, accountId: string): string {
+    const parsed = new URL(urlString);
+    if (parsed.hostname.endsWith('proquest.com') && !parsed.searchParams.has('accountid')) {
+        parsed.searchParams.set('accountid', accountId);
+    }
+    return parsed.toString();
+}
+
+/**
+ * Recovers the canonical publisher URL from a CUHK Easy Access proxied URL.
+ *
+ * Supports both:
+ * 1. Proxy login entry URLs:
+ *    `https://easyaccess1.lib.cuhk.edu.hk/login?url=https%3A%2F%2Fwww.cambridge.org%2F...`
+ * 2. Rewritten EZproxy host URLs:
+ *    `https://ehrafarchaeology-yale-edu.easyaccess1.lib.cuhk.edu.hk/ehrafa/`
+ *    -> `https://ehrafarchaeology.yale.edu/ehrafa/`
+ */
+export function fromCuhkEasyAccessUrl(proxiedUrl: string): string {
+    const parsed = new URL(proxiedUrl);
+    const match = CUHK_PROXY_HOST_PATTERN.exec(parsed.hostname.toLowerCase());
+    if (!match) {
+        return proxiedUrl;
+    }
+
+    const encodedHost = match.groups?.encodedHost;
+
+    // Case 1: Login gateway URL (`easyaccess1.lib.cuhk.edu.hk/login?url=...`)
+    if (!encodedHost) {
+        const targetParam = parsed.searchParams.get('url') ?? parsed.searchParams.get('qurl');
+        if (targetParam) {
+            try {
+                return new URL(targetParam).toString();
+            } catch {
+                return proxiedUrl;
+            }
+        }
+        return proxiedUrl;
+    }
+
+    // Case 2: Rewritten EZproxy hostname (`www-pdcnet-org.easyaccess1.lib.cuhk.edu.hk`)
+    const restoredHost =
+        KNOWN_CANONICAL_HOSTS[encodedHost] ?? encodedHost.replace(/-/g, '.');
+
+    const restored = new URL(proxiedUrl);
+    restored.hostname = restoredHost;
+    return restored.toString();
+}
+
+/**
+ * Extracts the canonical hostname for adapter routing, stripping CUHK Easy Access wrapping.
+ */
+export function extractCanonicalHost(urlInput: string | URL): string {
+    const urlStr = typeof urlInput === 'string' ? urlInput : urlInput.toString();
+    const canonical = fromCuhkEasyAccessUrl(urlStr);
+    return new URL(canonical).hostname.toLowerCase();
+}
+
+/**
+ * Strips common tracking parameters from canonical URLs for cleaner deduplication.
+ */
+export function normalizeCanonicalUrl(urlInput: string): string {
+    const canonical = fromCuhkEasyAccessUrl(urlInput);
+    const parsed = new URL(canonical);
+    const trackingParams = [
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'utm_term',
+        'utm_content',
+        'fbclid',
+        'gclid',
+        'parentSessionId',
+    ];
+    for (const key of trackingParams) {
+        parsed.searchParams.delete(key);
+    }
+    parsed.hash = '';
+    return parsed.toString();
+}
