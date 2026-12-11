@@ -9,10 +9,6 @@ import { defaultAdapterRegistry } from './adapters/registry.js';
 import { runAuthCheck, runAuthLogin } from './auth/bootstrap.js';
 import { loadConfig } from './config.js';
 import { runPaperCrawl, type CrawlTargetInput } from './crawler/orchestrator.js';
-<<<<<<< HEAD
-import { resolveDoiViaCrossref } from './discovery/crossref.js';
-import { fetchOpenAlexCitedBy, searchOpenAlex } from './discovery/openalex.js';
-=======
 import {
     computePacedDelayMs,
     estimatePacedSchedule,
@@ -33,7 +29,6 @@ import {
     PUBLISHER_PRESETS,
     searchOpenAlex,
 } from './discovery/openalex.js';
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 import { lookupUnpaywall } from './discovery/unpaywall.js';
 import { extractPdfTextFromFile } from './extractors/pdf-text.js';
 import {
@@ -65,11 +60,6 @@ Usage:
   pnpm start <command> [options]
 
 Commands:
-<<<<<<< HEAD
-  discover   Search OpenAlex (+ optional Unpaywall OA lookup & Tier 1 OA PDF download)
-             --query <text>          Required search query (e.g. '"Karahantepe" "Pre-Pottery Neolithic"')
-             --discipline <name>     archaeology | history | philosophy | humanities (default: humanities)
-=======
   open       Search & download papers from FREE open-access databases (NO university account required!)
              --query, -q <text>      Search query (e.g. 'Aristotle phronesis')
              --keywords, -k <k1,k2>  Comma-separated keywords (can combine with --query)
@@ -109,7 +99,6 @@ Commands:
              --discipline <name>     archaeology | history | philosophy | humanities (default: humanities)
              --publishers <p1,p2>    Optional comma-separated publisher filter (e.g. cambridge,springer)
              --sort <mode>           relevance (default) | citations (top-cited relevant papers)
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
              --year-from <YYYY>      Filter start publication year
              --year-to <YYYY>        Filter end publication year
              --oa-only               Only return Open Access papers
@@ -150,9 +139,6 @@ function splitCsv(value: string | undefined): string[] {
         .filter(Boolean);
 }
 
-<<<<<<< HEAD
-async function handleDiscover(args: string[]): Promise<void> {
-=======
 /**
  * Strips leading `--` separators passed through by `pnpm run <script> -- --flag`.
  */
@@ -596,18 +582,14 @@ async function handleDownload(rawArgs: string[]): Promise<void> {
 
 async function handleDiscover(rawArgs: string[]): Promise<void> {
     const args = stripLeadingDashDash(rawArgs);
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
     const config = loadConfig();
     const { values } = parseArgs({
         args,
         options: {
             query: { type: 'string', short: 'q' },
             discipline: { type: 'string', short: 'd', default: 'humanities' },
-<<<<<<< HEAD
-=======
             publishers: { type: 'string', short: 'p' },
             sort: { type: 'string', default: 'relevance' },
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
             'year-from': { type: 'string' },
             'year-to': { type: 'string' },
             'oa-only': { type: 'boolean', default: false },
@@ -633,14 +615,11 @@ async function handleDiscover(rawArgs: string[]): Promise<void> {
         if (!values.query) {
             throw new Error('Missing required option: --query "<search terms>" (or --cited-by <id>)');
         }
-<<<<<<< HEAD
-=======
         const disciplines = splitCsv(values.discipline).map((d) =>
             DisciplineSchema.parse(d.toLowerCase()),
         );
         const publishers = splitCsv(values.publishers);
         const sort = SearchSortSchema.parse((values.sort ?? 'relevance').toLowerCase());
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
         const searchQuery = SearchQuerySchema.parse({
             discipline: DisciplineSchema.parse(values.discipline),
             terms: [values.query],
@@ -651,15 +630,10 @@ async function handleDiscover(rawArgs: string[]): Promise<void> {
             maxResults: limit,
         });
 
-<<<<<<< HEAD
-        console.log(
-            `Searching OpenAlex [${searchQuery.discipline}]: ${searchQuery.terms.join(' ')} (limit=${searchQuery.maxResults})...`,
-=======
         const pubTag = publishers.length > 0 ? ` | publishers=${publishers.join(',')}` : '';
         const sortTag = sort === 'citations' ? ' | sort=citations' : '';
         console.log(
             `Searching OpenAlex [${disciplines.join(',')}${pubTag}${sortTag}]: ${searchQuery.terms.join(' ')} (limit=${searchQuery.maxResults})...`,
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
         );
         papers = await searchOpenAlex(searchQuery, {
             contactEmail: config.contactEmail,
@@ -686,11 +660,7 @@ async function handleDiscover(rawArgs: string[]): Promise<void> {
         const oaTag = p.oaPdfUrl ? '[OA PDF]' : '[Paywalled/No OA PDF]';
         const citeTag = p.citationCount !== undefined ? ` | Cited by: ${p.citationCount}` : '';
         console.log(
-<<<<<<< HEAD
-            `${idx + 1}. (${p.year ?? 'n.d.'}) ${p.title}\n   ID: ${p.id} | Venue: ${p.venue ?? 'N/A'} | ${oaTag}\n   URL: ${p.canonicalUrl}`,
-=======
             `${idx + 1}. (${p.year ?? 'n.d.'}) ${p.title}\n   ID: ${p.id} | Publisher: ${p.publisher ?? 'N/A'} | Venue: ${p.venue ?? 'N/A'}${citeTag} | ${oaTag}\n   URL: ${p.canonicalUrl}`,
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
         );
     }
 
@@ -976,15 +946,12 @@ async function main(): Promise<void> {
     }
 
     switch (command) {
-<<<<<<< HEAD
-=======
         case 'open':
             await handleOpen(rest);
             break;
         case 'download':
             await handleDownload(rest);
             break;
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
         case 'discover':
             await handleDiscover(rest);
             break;

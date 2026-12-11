@@ -182,10 +182,6 @@ export interface OpenAlexClientOptions {
     onNotice?: (message: string) => void;
 }
 
-<<<<<<< HEAD
-/**
- * Searches OpenAlex Works API using structured SearchQuery parameters.
-=======
 export interface ResolvedPublishers {
     openalexIds: string[];
     fallbackPatterns: string[];
@@ -296,7 +292,6 @@ export async function resolveOpenAlexPublishers(
  * Searches OpenAlex Works API using structured SearchQuery parameters, including
  * optional discipline concept filtering, publisher lineage filtering, and citation re-ranking.
  * Automatically falls back to the Crossref Works API if OpenAlex throttles anonymous search (HTTP 429/503).
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
  */
 export async function searchOpenAlex(
     query: SearchQuery,
@@ -305,9 +300,6 @@ export async function searchOpenAlex(
     const url = new URL('https://api.openalex.org/works');
 
     url.searchParams.set('search', query.terms.join(' '));
-<<<<<<< HEAD
-    url.searchParams.set('per-page', String(Math.min(query.maxResults, 100)));
-=======
     const perPage =
         query.sort === 'citations'
             ? Math.min(Math.max(query.maxResults * 3, 40), 100)
@@ -316,7 +308,6 @@ export async function searchOpenAlex(
                   100,
               );
     url.searchParams.set('per-page', String(perPage));
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
     url.searchParams.set('sort', 'relevance_score:desc');
 
     const filters: string[] = [];
@@ -372,13 +363,9 @@ export async function searchOpenAlex(
         if (mapped) {
             papers.push(mapped);
         }
-<<<<<<< HEAD
-        if (papers.length >= query.maxResults) break;
-=======
 
         papers.push(mapped);
         if (query.sort !== 'citations' && papers.length >= query.maxResults) break;
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
     }
 
     if (query.sort === 'citations') {

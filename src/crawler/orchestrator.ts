@@ -51,8 +51,6 @@ export interface PlannedCrawlTarget {
     skipReason?: string;
 }
 
-<<<<<<< HEAD
-=======
 const REDIRECTOR_HOSTS = new Set(['doi.org', 'dx.doi.org', 'hdl.handle.net']);
 
 function isNetworkTransportError(err: unknown): boolean {
@@ -120,7 +118,6 @@ export async function resolveRedirectorUrl(
     return current;
 }
 
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 /**
  * Resolves outbound navigation URL based on the active AuthMode and target adapter.
  */

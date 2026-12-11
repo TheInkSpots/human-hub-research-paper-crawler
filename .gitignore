@@ -165,3 +165,6 @@ err/err4.md
 err/error2.md
 err/git.md
 err/error1.md
+
+/web/dist/
+/web/node_modules/
