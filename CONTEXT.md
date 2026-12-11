@@ -1,31 +1,14 @@
 # CONTEXT.md — Academic Research Paper Crawler & Scraper Plan
 
 > **Project:** `human-hub-research-paper`  
-<<<<<<< HEAD
-> **Domain Focus:** Archaeology, History, Philosophy, and Humanities research papers  
-> **Goal:** Design and build a modular, responsible TypeScript crawling and scraping tool to discover, authenticate, and collect HTML & PDF academic papers across multiple scholarly sites and CUHK-subscribed databases—while serving as a structured engineering project for learning modern web scraping.
-=======
 > **Status:** Implemented & verified (`pnpm run build` + `pnpm test`: 30/30 passing; CUHK Easy Access & zero-login Open-Access downloads live-verified)  
 > **Domain Focus:** Archaeology, History, Philosophy, and Humanities research papers  
 > **Goal:** Modular, responsible TypeScript CLI tool to discover, download from **free open-access research databases (no university login required)** or **university-subscribed databases (CUHK Easy Access + 2FA)**, pace-download, crawl, search, and extract HTML & PDF academic papers.
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 
 ---
 
 ## 1. Existing Workspace & Reference Context
 
-<<<<<<< HEAD
-- **Runtime & Toolchain** (from [`package.json`](package.json) & [`tsconfig.json`](tsconfig.json)):
-  - Node.js ESM (`"type": "module"`), TypeScript (`ES2023`, `NodeNext`, `strict: true`), `pnpm@12.28.0`
-  - Installed core libraries: `crawlee` (`^4.0.0`), `playwright` (`^1.65.2`), `zod` (`^4.6.7`), `tsx` (`^4.23.15`)
-  - Planned supporting libraries (added per phase):
-    - `cheerio` — lightweight static HTML DOM parsing
-    - `unpdf` or `pdfjs-dist` — local PDF text extraction & page inspection
-    - `better-sqlite3` (optional, Phase 5) — local paper catalog & deduplication index
-- **Project Documentation:**
-  - [`doc/README.md`](doc/README.md) — Scraping escalation ladder (Hidden APIs → Static HTML → Playwright Network Interception → Crawlee Orchestration) and TypeScript/Crawlee/Playwright/Zod baseline patterns.
-  - [`doc/target_sites_database.md`](doc/target_sites_database.md) — CUHK institutional access setup (Easy Access, LibKey Nomad, Google Scholar Library Links, Shibboleth/Direct Institutional Sign-in), CUHK LibGuides, and core target databases (OpenAlex, JSTOR, Project MUSE, Cambridge Core, Oxford Academic, Brill, De Gruyter, ScienceDirect/Scopus).
-=======
 - **Runtime & Toolchain** ([`package.json`](package.json), [`tsconfig.json`](tsconfig.json)):
   - Node.js `>= 22` ESM (`"type": "module"`), TypeScript `^7.0.2` (`ES2023`, `NodeNext`, `strict: true`), `pnpm@12.28.0`
   - **Installed dependencies:**
@@ -41,24 +24,11 @@
   - [`doc/target_sites_database.md`](doc/target_sites_database.md) — CUHK institutional access setup, LibGuides, and target humanities databases.
   - [`doc/cuhk_history_database.html`](doc/cuhk_history_database.html) — Real CUHK Western History LibGuide & philosophy/archaeology database URLs used for adapter & selector verification.
   - [`doc/openDatabase.md`](doc/openDatabase.md) — Target list of open-access research databases (all legal open repositories/journals integrated; shadow libraries like Sci-Hub intentionally excluded).
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 
 ---
 
 ## 2. Compliance, Ethics & University Policy Guardrails
 
-<<<<<<< HEAD
-Academic publishers and university libraries actively monitor traffic for **systematic / bulk downloading**. Violating publisher Terms of Service can suspend a student's library account or temporarily trigger IP-range blocks against the university's proxy.
-
-This tool is strictly designed for **targeted personal graduate research and literature review**, enforced by built-in technical guardrails:
-
-1. **Open APIs & Open Access First:** Always query open bibliographic APIs (OpenAlex, Crossref, Unpaywall) for search, filtering, and citation chaining before touching publisher websites. Prefer legal Open Access (OA) PDFs whenever available.
-2. **Strict Per-Domain Rate Limiting:** Default to `1 request / 8–15 seconds` per authenticated publisher host with random jitter (`±30%`) and `maxConcurrency: 1` per publisher domain.
-3. **Hard Run Caps:** Require explicit `--limit <N>` (default small, e.g., `10` papers per run) to prevent accidental runaway crawls.
-4. **Circuit Breakers:** Automatically pause/abort a domain on HTTP `403`, `429`, CAPTCHA challenges, or repeated SSO login redirects; always honor `Retry-After` headers.
-5. **Credential Hygiene:** Never commit passwords, session cookies, or Playwright `storageState` files. All auth artifacts (`auth/`), Crawlee queues (`storage/`), and downloaded papers (`data/`) must be gitignored.
-6. **Official TDM APIs Where Available:** For publishers like Elsevier (ScienceDirect/Scopus), prefer their official Text & Data Mining (TDM) / API key workflow when scaling beyond small manual lookups.
-=======
 Academic publishers and university libraries monitor traffic for **systematic / bulk downloading**. This tool is strictly engineered for **targeted personal research and literature review** using **legal Open Access repositories** or **authorized institutional access**, enforced by built-in guardrails:
 
 1. **Legal Open APIs & Open Access First (Zero-Login Mode):** Supports `pnpm start open` querying **DOAJ**, **Zenodo**, **CORE**, **OpenAlex OA**, **Unpaywall**, **PhilPapers/PhilArchive**, **PhilSci-Archive**, **Ergo**, **Philosophers' Imprint**, **Open Library of Humanities (OLH)**, **JOHD**, **RDJHSS**, **JOAD**, **ADS Library**, and **ScienceOpen** without requiring any university login. Shadow libraries / piracy bypasses (e.g., Sci-Hub) are intentionally excluded.
@@ -69,7 +39,6 @@ Academic publishers and university libraries monitor traffic for **systematic / 
 4. **Circuit Breakers & Session Guards:** Automatically trips per-domain circuit breakers on repeated `403`/`429`/CAPTCHA challenges, honors `Retry-After`, and calls `crawler.stop()` immediately on CUHK session expiry so queue state is preserved for `--resume`.
 5. **Credential Hygiene:** Never stores passwords in code or `.env`. Root-anchored `.gitignore` excludes `/auth/`, `/storage/`, `/data/`, and `.env`; `auth/cuhk-state.json` is written with `chmod 0600`.
 6. **Official TDM APIs Where Available:** For publishers like Elsevier (ScienceDirect/Scopus), prefer official API/TDM workflows when scaling beyond targeted lookups.
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 
 ---
 
@@ -78,36 +47,6 @@ Academic publishers and university libraries monitor traffic for **systematic / 
 Following the engineering escalation ladder in [`doc/README.md`](doc/README.md), we separate **Discovery (cheap API/HTTP)** from **Full-Text Acquisition (adapter-driven HTTP or authenticated Playwright)**:
 
 ```text
-<<<<<<< HEAD
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        Stage 1: Discovery & Query                       │
-│  OpenAlex API │ Crossref API │ Unpaywall API │ CUHK LibGuides / Primo   │
-│         (Pure HTTP / JSON / Cheerio — fast, zero browser overhead)      │
-└───────────────────────────────┬─────────────────────────────────────────┘
-                                │ Normalized Paper Candidates (DOI + URLs)
-                                ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                  Stage 2: Deduplication & Queue Router                  │
-│   DOI Canonicalizer → Local Catalog Check → Crawlee RequestQueue        │
-│   Routes each task to an Adapter + Auth Mode + Per-Domain Rate Limiter  │
-└───────────────────────────────┬─────────────────────────────────────────┘
-                                │
-        ┌───────────────────────┼───────────────────────┐
-        ▼                       ▼                       ▼
-┌───────────────┐      ┌─────────────────┐     ┌─────────────────────────┐
-│ Tier 1: OA    │      │ Tier 2: Authed  │     │ Tier 3: Playwright      │
-│ Direct HTTP   │      │ Request Context │     │ Browser + Interception  │
-│ (fetch/Cheerio│      │ (Shared Cookies)│     │ (EZproxy / Shibboleth / │
-│  OA PDFs)     │      │                 │     │  JS-rendered HTML & PDF)│
-└───────┬───────┘      └────────┬────────┘     └────────────┬────────────┘
-        └───────────────────────┼───────────────────────────┘
-                                ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│               Stage 3: Validation, Extraction & Storage                 │
-│  Zod Validation │ PDF Magic-Byte Check │ HTML→Markdown │ SHA-256 Hash   │
-│  OCR Detection  │ data/papers/<slug>/  │ BibTeX / CSL-JSON (Zotero)     │
-└─────────────────────────────────────────────────────────────────────────┘
-=======
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                    Stage 1: Discovery & Filtering (Tier 1)                  │
 │  Open-Access Mode (`open`): DOAJ + Zenodo + CORE + OpenAlex OA / Curated    │
@@ -139,30 +78,20 @@ Following the engineering escalation ladder in [`doc/README.md`](doc/README.md),
 │  Zod Validation │ %PDF- Magic Check │ HTML→Markdown │ unpdf + needsOcr      │
 │  SHA-256 │ data/catalog.jsonl │ Offline Full-Text Search │ BibTeX / CSL-JSON│
 └─────────────────────────────────────────────────────────────────────────────┘
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 ```
 
 ### Transport Escalation Policy (Per Target)
 
 | Tier | Mechanism | When to Use |
 | --- | --- | --- |
-<<<<<<< HEAD
-| **Tier 1** | `fetch` / Crawlee `HttpCrawler` / `CheerioCrawler` | OpenAlex, Crossref, Unpaywall, CUHK LibGuides (``), static OA landing pages, direct OA PDFs |
-| **Tier 2** | Playwright `APIRequestContext` (`context.request`) | Authenticated PDF downloads once session cookies are already established in the browser context |
-| **Tier 3** | Crawlee `PlaywrightCrawler` + `page.on('response')` / `download` | CUHK Easy Access & Shibboleth SSO flows, JS-rendered full-text HTML articles, dynamic download buttons, XHR-backed discovery portals (e.g., LibrarySearch / Primo VE) |
-=======
 | **Tier 1** | `fetch` + `cheerio` | DOAJ, Zenodo, CORE, OpenAlex, Crossref, Unpaywall, CUHK LibGuides, direct legal OA PDFs (`downloadPdfDirectHttp`). Automatically escalates to Tier 3 if raw HTTP fetch is blocked. |
 | **Tier 2** | Playwright `context.request.get` | Primary strategy for authenticated PDFs once CUHK EZproxy/Shibboleth cookies are active in the browser context. |
 | **Tier 3** | Crawlee v4 `PlaywrightCrawler` + `waitForEvent('download')` + `page.on('response')` | CUHK EZproxy/Shibboleth article pages, JS-rendered HTML full text, click-triggered PDFs (e.g., JSTOR terms modal), and embedded PDF viewers. |
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 
 ---
 
 ## 4. Technical Design: Open-Access Multi-Database Discovery & Multi-Site Crawling
 
-<<<<<<< HEAD
-Scraping multiple academic platforms fails quickly if site logic is mixed into one handler. We use a **Registry + Site Adapter** architecture on top of Crawlee's typed Router.
-=======
 ### 4.1 Zero-Login Open-Access Databases (`src/discovery/open-databases.ts`)
 
 `pnpm start open` always forces `authMode: 'open-access-only'` so users without a university account never need `auth/cuhk-state.json` or EZproxy:
@@ -177,7 +106,6 @@ Scraping multiple academic platforms fails quickly if site logic is mixed into o
 - **Direct OA DOIs / URLs:** `pnpm start open --dois ... --urls ...` also resolves arbitrary DOIs via Crossref + Unpaywall or crawls open pages (e.g., JSTOR Open/Free Content) strictly in `open-access-only` mode.
 
 ### 4.2 The `SiteAdapter` Interface (`src/adapters/types.ts`)
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 
 ### 4.1 The `SiteAdapter` Interface
 
@@ -202,11 +130,7 @@ export interface SiteAdapter {
 }
 ```
 
-<<<<<<< HEAD
-### 4.2 Adapter Registry & Generic Academic Fallback
-=======
 ### 4.3 Proxy-Aware Adapter Registry & Implemented Adapters (`src/adapters/`)
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 
 1. **Hostname Matching (Proxy-Aware):**  
    When URLs are routed through CUHK Easy Access (e.g., `www-cambridge-org.easyaccess1.lib.cuhk.edu.hk`), the registry normalizes the proxied hostname back to its canonical domain (`www.cambridge.org`) before selecting an adapter.
@@ -217,22 +141,6 @@ export interface SiteAdapter {
    - **JSON-LD:** `<script type="application/ld+json">` with `@type: "ScholarlyArticle"`
 3. **Planned Publisher Adapters:**
 
-<<<<<<< HEAD
-| Adapter | Target Domains | Primary Role | Technical Notes |
-| --- | --- | --- | --- |
-| `openalex` | `api.openalex.org` | Discovery & citation chaining | Free REST JSON; filter by concept/topic, year, OA status; returns DOIs + `cited_by` |
-| `cuhk-libguides` | `libguides.lib.cuhk.edu.hk` | Database directory discovery | Static HTML; parse with Cheerio (`az.php?s=48240` & subject guides) |
-| `cuhk-librarysearch` | `lib.cuhk.edu.hk` (Primo VE) | Institutional catalog lookup | Inspect Network tab for Primo REST JSON (`primaws/rest/pub/pnxs`) via XHR interception |
-| `cambridge` | `cambridge.org` | Full-text HTML & PDF (*Antiquity*, etc.) | Clean `citation_pdf_url`; supports EZproxy & Shibboleth |
-| `oxford` | `academic.oup.com` | Full-text HTML & PDF (*Past & Present*, Handbooks) | Bot-sensitive; keep slow cadence; PDF button often triggers signed redirect |
-| `muse` | `muse.jhu.edu` | Humanities journals & monographs | Consistent HTML full-text & PDF links; works well with EZproxy |
-| `jstor` | `jstor.org` | Backfiles (Classics, History, Anthropology) | Strict anti-bot & terms modal; often image-scanned PDFs (`needsOcr`); strict low volume |
-| `brill` / `degruyter` | `brill.com`, `degruyter.com` | Ancient Near East, Classics, Philosophy | Chapter-level & article-level PDFs; watch for book vs. journal URL structures |
-| `sciencedirect` | `sciencedirect.com` | Archaeological science, aDNA, radiocarbon | Prefer Elsevier API/TDM where possible; otherwise direct CUHK institutional SSO |
-| `generic` | `*` (fallback) | Any unmapped publisher / OA repo | Extracts `citation_*` / `DC.*` / JSON-LD metadata and `citation_pdf_url` |
-
-### 4.3 Multi-Site Request Routing, Deduplication & Rate Limiting
-=======
 | Adapter ID | File | Target Domains | Auth Strategy | Min Delay | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `cambridge` | `cambridge.ts` | `cambridge.org` | `ezproxy` | `10s` | Clean `citation_pdf_url` + HTML body extraction |
@@ -248,7 +156,6 @@ export interface SiteAdapter {
 | *(static)* | `cuhk-libguides.ts` | `libguides.lib.cuhk.edu.hk` | `none` | — | Direct-child `.s-lg-link-list > li` selector skips nested `.s-lg-icons` license PDFs |
 
 ### 4.4 Multi-Site Request Routing, Redirect Resolution & Deduplication
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 
 - **Crawlee Typed Router (`createPlaywrightRouter`):**
   Define explicit request labels validated by Zod schemas:
@@ -270,9 +177,6 @@ export interface SiteAdapter {
 
 Accessing paywalled university databases cleanly is the hardest engineering piece of this project because university logins use **SSO + 2FA (MFA)** and two different institutional federation protocols.
 
-<<<<<<< HEAD
-### 5.1 How CUHK Institutional Access Works Under the Hood
-=======
 | Detail | Live-Verified Behavior |
 | --- | --- |
 | **Working HTTPS Gateway** | **`https://easyaccess1.lib.cuhk.edu.hk/login?qurl=`** (valid TLS certificate; `https://easyaccess.lib.cuhk.edu.hk` fails TLS with `ERR_CERT_COMMON_NAME_INVALID`). |
@@ -280,7 +184,6 @@ Accessing paywalled university databases cleanly is the hardest engineering piec
 | **Hyphenated Proxy Hosts** | Authenticated sessions rewrite hostnames to `www-cambridge-org.easyaccess1.lib.cuhk.edu.hk`, `ehrafarchaeology-yale-edu.easyaccess1.lib.cuhk.edu.hk`, `www-pdcnet-org.easyaccess1.lib.cuhk.edu.hk`, etc. `fromCuhkEasyAccessUrl()` reverses both gateway and hyphenated URLs. |
 | **Open Repositories Excluded** | `isOpenRepositoryHost()` skips EZproxy wrapping for `figshare.com`, `arxiv.org`, `zenodo.org`, `osf.io`, `biorxiv.org`, `medrxiv.org`, `journals.plos.org`, `egusphere.copernicus.org`, `doaj.org`, `core.ac.uk`, `philarchive.org`, `philpapers.org`, `philsci-archive.pitt.edu`, `openlibhums.org`, `openhumanitiesdata.metajnl.com`, `openarchaeologydata.metajnl.com`, `archaeologydataservice.ac.uk`, `scienceopen.com`, `journals.publishing.umich.edu`, `hdl.handle.net`, `doi.org`, and `dx.doi.org`. |
 | **Unconfigured EZproxy Fallback** | If CUHK EZproxy returns an "unconfigured hostname" page (`status: 'ezproxy_unconfigured'`), `router.ts` falls back cleanly to direct navigation on the canonical URL. |
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 
 | Access Method | How It Works Technically | Cookie Scope | Best Use Case |
 | --- | --- | --- | --- |
