@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
     DEFAULT_CUHK_LIBGUIDE_URLS,
@@ -40,6 +40,7 @@ import {
 } from './schemas.js';
 import { exportCatalogToFiles } from './storage/exporters.js';
 import { PaperRepository, writeFileAtomic } from './storage/repository.js';
+import { searchLocalLibrary, summarizeLibrarySubjects } from './storage/search.js';
 
 const PUBLISHER_LOGIN_TABS: Record<string, string> = {
     sciencedirect: 'https://www.sciencedirect.com/',
@@ -117,6 +118,22 @@ Commands:
              --resume                Preserve Crawlee RequestQueue to resume after auth refresh
              --headed                Run Playwright visibly (non-headless)
              --dry-run               Show planned adapters, proxy URLs, and tiers without crawling
+
+  search     Search locally downloaded papers by keywords, subjects/disciplines, and full text
+             --query, -q <text>      Keyword/phrase query (e.g. '"practical wisdom" aristotle')
+             --keywords, -k <k1,k2>  Comma-separated keywords to match
+             --subject, -s <s1,s2>   Filter by subject or discipline (e.g. philosophy, history, "bronze age")
+             --discipline, -d <name> Alias for --subject
+             --author <name>         Filter by author name
+             --year-from <YYYY>      Filter start publication year
+             --year-to <YYYY>        Filter end publication year
+             --format <pdf|html>     Restrict to downloaded PDF or HTML papers
+             --all                   Include metadata-only catalog papers (not yet downloaded)
+             --metadata-only         Search metadata only (skip fulltext.txt / fulltext.md)
+             --any                   Match ANY keyword instead of requiring ALL keywords
+             --list-subjects         List all disciplines and top subject keywords in your library
+             --limit, -l <N>         Max results to display (default: 20)
+             --json                  Output structured JSON
 
   libguides  Scrape CUHK LibGuides database directories via static HTTP + Cheerio
              --urls <u1,u2,...>      Optional custom LibGuides URLs (defaults to CUHK Humanities guides)
@@ -621,7 +638,9 @@ async function handleDiscover(rawArgs: string[]): Promise<void> {
         const publishers = splitCsv(values.publishers);
         const sort = SearchSortSchema.parse((values.sort ?? 'relevance').toLowerCase());
         const searchQuery = SearchQuerySchema.parse({
-            discipline: DisciplineSchema.parse(values.discipline),
+            discipline: disciplines[0] ?? 'humanities',
+            disciplines: disciplines.length > 0 ? disciplines : undefined,
+            publishers: publishers.length > 0 ? publishers : undefined,
             terms: [values.query],
             sort,
             yearFrom: values['year-from'] ? Number.parseInt(values['year-from'], 10) : undefined,
@@ -707,7 +726,8 @@ async function handleDiscover(rawArgs: string[]): Promise<void> {
     }
 }
 
-async function handleCrawl(args: string[]): Promise<void> {
+async function handleCrawl(rawArgs: string[]): Promise<void> {
+    const args = stripLeadingDashDash(rawArgs);
     const baseConfig = loadConfig();
     const { values } = parseArgs({
         args,
@@ -814,7 +834,176 @@ async function handleCrawl(args: string[]): Promise<void> {
     }
 }
 
-async function handleLibGuides(args: string[]): Promise<void> {
+function handleSearch(rawArgs: string[]): void {
+    const args = stripLeadingDashDash(rawArgs);
+    const config = loadConfig();
+    const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: {
+            query: { type: 'string', short: 'q' },
+            keywords: { type: 'string', short: 'k' },
+            subject: { type: 'string', short: 's' },
+            discipline: { type: 'string', short: 'd' },
+            author: { type: 'string' },
+            'year-from': { type: 'string' },
+            'year-to': { type: 'string' },
+            format: { type: 'string' },
+            all: { type: 'boolean', default: false },
+            'metadata-only': { type: 'boolean', default: false },
+            any: { type: 'boolean', default: false },
+            'list-subjects': { type: 'boolean', default: false },
+            limit: { type: 'string', short: 'l' },
+            json: { type: 'boolean', default: false },
+        },
+        strict: true,
+    });
+
+    const repo = new PaperRepository({
+        dataDir: config.dataDir,
+        papersDir: config.papersDir,
+        catalogPath: config.catalogPath,
+    });
+    const entries = repo.listEntries();
+    const paths = { dataDir: config.dataDir, papersDir: config.papersDir };
+    const downloadedOnly = !values.all;
+
+    if (values['list-subjects']) {
+        const summary = summarizeLibrarySubjects(entries, paths, downloadedOnly);
+        if (values.json) {
+            console.log(JSON.stringify(summary, null, 2));
+            return;
+        }
+        const scope = downloadedOnly ? 'downloaded papers' : 'all catalog papers';
+        console.log(
+            `\nLibrary Subjects Summary (${summary.downloadedPapers} downloaded / ${summary.totalPapers} total catalog entries; scope=${scope}):\n`,
+        );
+        console.log('Disciplines:');
+        const discEntries = Object.entries(summary.disciplines).sort((a, b) => b[1] - a[1]);
+        if (discEntries.length === 0) {
+            console.log('  (none)');
+        } else {
+            for (const [disc, count] of discEntries) {
+                console.log(`  - ${disc}: ${count}`);
+            }
+        }
+        console.log('\nTop Subject Keywords:');
+        if (summary.topKeywords.length === 0) {
+            console.log('  (none)');
+        } else {
+            for (const item of summary.topKeywords) {
+                console.log(`  - ${item.keyword} (${item.count})`);
+            }
+        }
+        return;
+    }
+
+    if (values.format && values.format !== 'pdf' && values.format !== 'html') {
+        throw new Error(`Invalid --format "${values.format}". Expected "pdf" or "html".`);
+    }
+
+    const combinedQuery = [values.query, ...positionals].filter(Boolean).join(' ').trim() || undefined;
+    const subjects = [...splitCsv(values.subject), ...splitCsv(values.discipline)];
+    const keywords = splitCsv(values.keywords);
+    const limit = values.limit ? Number.parseInt(values.limit, 10) : 20;
+
+    const hits = searchLocalLibrary(
+        entries,
+        {
+            query: combinedQuery,
+            keywords,
+            subjects,
+            author: values.author,
+            yearFrom: values['year-from'] ? Number.parseInt(values['year-from'], 10) : undefined,
+            yearTo: values['year-to'] ? Number.parseInt(values['year-to'], 10) : undefined,
+            downloadedOnly,
+            format: values.format as 'pdf' | 'html' | undefined,
+            includeFullText: !values['metadata-only'],
+            matchAny: values.any,
+            limit,
+        },
+        paths,
+    );
+
+    if (values.json) {
+        console.log(
+            JSON.stringify(
+                hits.map((h) => ({
+                    id: h.entry.metadata.id,
+                    title: h.entry.metadata.title,
+                    year: h.entry.metadata.year,
+                    discipline: h.entry.metadata.discipline,
+                    authors: h.entry.metadata.authors.map((a) => a.name),
+                    venue: h.entry.metadata.venue,
+                    keywords: h.entry.metadata.keywords,
+                    score: h.score,
+                    matchedTerms: h.matchedTerms,
+                    matchedSubjects: h.matchedSubjects,
+                    matchedFields: h.matchedFields,
+                    snippets: h.snippets,
+                    files: h.files,
+                })),
+                null,
+                2,
+            ),
+        );
+        return;
+    }
+
+    const scopeLabel = downloadedOnly ? 'downloaded papers' : 'all catalog papers';
+    console.log(`\nFound ${hits.length} matching paper(s) in ${scopeLabel}:\n`);
+    if (hits.length === 0) {
+        console.log('Tip: Try "--any" for OR matching, "--all" to include non-downloaded catalog entries, or "--list-subjects" to see available subjects.');
+        return;
+    }
+
+    const cwd = process.cwd();
+    const toDisplayPath = (p?: string) => (p ? relative(cwd, p) : undefined);
+
+    for (const [idx, hit] of hits.entries()) {
+        const m = hit.entry.metadata;
+        const authors =
+            m.authors.length > 0
+                ? m.authors
+                      .slice(0, 3)
+                      .map((a) => a.name)
+                      .join(', ') + (m.authors.length > 3 ? ' et al.' : '')
+                : 'Unknown author';
+        const disc = m.discipline ?? 'unclassified';
+        const formats: string[] = [];
+        if (hit.files.pdf) formats.push('PDF');
+        if (hit.files.markdown || hit.files.html) formats.push('HTML');
+        const formatTag = formats.length > 0 ? `[${formats.join('+')}]` : '[Metadata only]';
+
+        console.log(`${idx + 1}. (${m.year ?? 'n.d.'}) ${m.title}`);
+        console.log(
+            `   ID: ${m.id} | Subject: ${disc} | Venue: ${m.venue ?? 'N/A'} | ${formatTag}`,
+        );
+        console.log(`   Authors: ${authors}`);
+        if (m.keywords.length > 0) {
+            console.log(`   Keywords: ${m.keywords.slice(0, 8).join(', ')}`);
+        }
+        if (hit.matchedFields.length > 0) {
+            console.log(
+                `   Matched in: ${hit.matchedFields.join(', ')} (score=${hit.score})`,
+            );
+        }
+        for (const snippet of hit.snippets) {
+            console.log(`   Snippet [${snippet.source}]: ${snippet.text}`);
+        }
+        const fileParts: string[] = [];
+        if (hit.files.pdf) fileParts.push(`pdf=${toDisplayPath(hit.files.pdf)}`);
+        if (hit.files.markdown) fileParts.push(`md=${toDisplayPath(hit.files.markdown)}`);
+        if (hit.files.text) fileParts.push(`txt=${toDisplayPath(hit.files.text)}`);
+        if (fileParts.length > 0) {
+            console.log(`   Files: ${fileParts.join(' | ')}`);
+        }
+        console.log('');
+    }
+}
+
+async function handleLibGuides(rawArgs: string[]): Promise<void> {
+    const args = stripLeadingDashDash(rawArgs);
     const config = loadConfig();
     const { values } = parseArgs({
         args,
@@ -836,7 +1025,7 @@ async function handleLibGuides(args: string[]): Promise<void> {
 async function handleAuth(args: string[]): Promise<void> {
     const config = loadConfig();
     const subcommand = args[0];
-    const rest = args.slice(1);
+    const rest = stripLeadingDashDash(args.slice(1));
 
     if (subcommand === 'login') {
         const { values } = parseArgs({
@@ -957,6 +1146,9 @@ async function main(): Promise<void> {
             break;
         case 'crawl':
             await handleCrawl(rest);
+            break;
+        case 'search':
+            handleSearch(rest);
             break;
         case 'libguides':
             await handleLibGuides(rest);

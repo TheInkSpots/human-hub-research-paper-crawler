@@ -4,7 +4,8 @@ import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { chromium, type BrowserContext } from 'playwright';
 import type { AppConfig } from '../config.js';
-import { toCuhkEasyAccessUrl } from './proxy-url.js';
+import { readSettledPageContent } from '../crawler/page-utils.js';
+import { isCuhkProxyHost, toCuhkEasyAccessUrl } from './proxy-url.js';
 import { detectAuthState, isLoginRedirectUrl } from './session-guard.js';
 
 export interface StoredPlaywrightState {
@@ -129,21 +130,23 @@ export async function applyStorageStateToContext(
 export async function runAuthCheck(
     config: AppConfig,
     canonicalTestUrl = DEFAULT_CUHK_ENTRY_URL,
-): Promise<{ ok: boolean; finalUrl: string; status: string; reason?: string }> {
+): Promise<{ ok: boolean; finalUrl: string; status: string; proxied: boolean; reason?: string }> {
     const state = loadStorageState(config.authStatePath);
     if (!state) {
         return {
             ok: false,
             finalUrl: canonicalTestUrl,
             status: 'missing_state',
+            proxied: false,
             reason: `No auth state found at ${config.authStatePath}. Run "pnpm run auth:login" first.`,
         };
     }
 
-    const targetUrl =
-        config.authMode === 'ezproxy'
-            ? toCuhkEasyAccessUrl(canonicalTestUrl, config.cuhkProxyPrefix)
-            : canonicalTestUrl;
+    // Default to testing through CUHK Easy Access unless explicitly configured for direct Shibboleth/VPN
+    const useProxy = config.authMode === 'ezproxy' || config.authMode === 'open-access-only';
+    const targetUrl = useProxy
+        ? toCuhkEasyAccessUrl(canonicalTestUrl, config.cuhkProxyPrefix)
+        : canonicalTestUrl;
 
     const browser = await chromium.launch({ headless: true });
     try {
@@ -153,19 +156,37 @@ export async function runAuthCheck(
             waitUntil: 'domcontentloaded',
             timeout: 30_000,
         });
-        const html = await page.content();
+
+        const { html, finalUrl } = await readSettledPageContent(page);
+        const proxied = isCuhkProxyHost(new URL(finalUrl).hostname);
+
+        if (useProxy && finalUrl.includes('lib.cuhk.edu.hk/en/use/off-campus')) {
+            return {
+                ok: false,
+                finalUrl,
+                status: 'proxy_bounced',
+                proxied: false,
+                reason: 'CUHK Easy Access redirected to the off-campus help page. Verify CUHK_PROXY_PREFIX uses ?qurl=.',
+            };
+        }
+
         const detection = detectAuthState({
-            finalUrl: page.url(),
+            finalUrl,
             statusCode: response?.status(),
             html,
-            authMode: config.authMode === 'open-access-only' ? 'ezproxy' : config.authMode,
+            authMode: useProxy ? 'ezproxy' : config.authMode,
         });
 
         return {
-            ok: detection.status === 'ok',
-            finalUrl: page.url(),
+            ok: detection.status === 'ok' && (!useProxy || proxied),
+            finalUrl,
             status: detection.status,
-            reason: detection.reason,
+            proxied,
+            reason:
+                detection.reason ??
+                (useProxy && !proxied
+                    ? `Expected proxied Easy Access host, but landed on ${finalUrl}`
+                    : undefined),
         };
     } finally {
         await browser.close();

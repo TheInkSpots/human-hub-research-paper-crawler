@@ -2,7 +2,12 @@ import { join } from 'node:path';
 import * as cheerio from 'cheerio';
 import { createPlaywrightRouter, type PlaywrightCrawlingContext } from 'crawlee';
 import { AdapterRegistry } from '../adapters/registry.js';
-import { extractCanonicalHost, fromCuhkEasyAccessUrl, normalizeCanonicalUrl } from '../auth/proxy-url.js';
+import {
+    extractCanonicalHost,
+    fromCuhkEasyAccessUrl,
+    isCuhkProxyHost,
+    normalizeCanonicalUrl,
+} from '../auth/proxy-url.js';
 import { AuthExpiredError, detectAuthState } from '../auth/session-guard.js';
 import type { AppConfig } from '../config.js';
 import { renderArticleToMarkdown } from '../extractors/html-article.js';
@@ -15,6 +20,7 @@ import {
     type PaperMetadata,
 } from '../schemas.js';
 import type { PaperRepository } from '../storage/repository.js';
+import { readSettledPageContent } from './page-utils.js';
 import { downloadPdfViaPlaywright } from './pdf-downloader.js';
 import type { DomainRateLimiter } from './rate-limiter.js';
 
@@ -51,18 +57,23 @@ export function createAcademicRouter(deps: AcademicRouterDeps) {
 
     async function handleAuthAndRateGuards(
         ctx: GuardContext,
+        finalUrl: string,
         canonicalHost: string,
         html: string,
         hasFullTextLink: boolean,
-    ): Promise<void> {
+    ): Promise<'ok' | 'ezproxy_unconfigured' | 'paywalled'> {
         const statusCode = ctx.response?.status();
         const health = detectAuthState({
-            finalUrl: ctx.page.url(),
+            finalUrl,
             statusCode,
             html,
             authMode: deps.config.authMode,
             hasFullTextLink,
         });
+
+        if (health.status === 'ezproxy_unconfigured') {
+            return 'ezproxy_unconfigured';
+        }
 
         if (health.status === 'auth_expired') {
             deps.stats.authExpired = true;
@@ -79,8 +90,12 @@ export function createAcademicRouter(deps: AcademicRouterDeps) {
         if (health.status === 'rate_limited' || health.status === 'captcha_challenge') {
             const retryAfter = ctx.response?.headers()['retry-after'];
             const tripped = deps.rateLimiter.recordBlock(canonicalHost, retryAfter);
+            const headedTip =
+                health.status === 'captcha_challenge' || statusCode === 403
+                    ? ' Tip: re-run this URL with "--headed" if Cloudflare/bot verification requires interactive approval.'
+                    : '';
             ctx.log.warning(
-                `Blocked on ${canonicalHost} (${health.status}: ${health.reason}). Circuit breaker tripped=${tripped}`,
+                `Blocked on ${canonicalHost} (${health.status}: ${health.reason}). Circuit breaker tripped=${tripped}.${headedTip}`,
             );
             throw new Error(`Blocked on ${canonicalHost}: ${health.reason}`);
         }
@@ -88,17 +103,24 @@ export function createAcademicRouter(deps: AcademicRouterDeps) {
         if (health.status === 'paywalled') {
             deps.stats.paywalled += 1;
             ctx.log.warning(
-                `Paywall detected on ${ctx.page.url()} (${health.reason}). Saving metadata only.`,
+                `Paywall detected on ${finalUrl} (${health.reason}). Saving metadata only.`,
             );
-        } else {
-            deps.rateLimiter.recordSuccess(canonicalHost);
+            return 'paywalled';
         }
+
+        deps.rateLimiter.recordSuccess(canonicalHost);
+        return 'ok';
     }
 
     router.addHandler('ARTICLE_PAGE', async (ctx) => {
         const { request, page, log } = ctx;
         const userData = request.userData;
-        const currentUrl = page.url();
+
+        // Wait for EZproxy / SAML / JS redirects to finish before reading DOM
+        let settled = await readSettledPageContent(page);
+        let currentUrl = settled.finalUrl;
+        let html = settled.html;
+
         const canonicalUrl = normalizeCanonicalUrl(
             userData.canonicalUrl ?? fromCuhkEasyAccessUrl(currentUrl),
         );
@@ -109,13 +131,33 @@ export function createAcademicRouter(deps: AcademicRouterDeps) {
 
         log.info(`[${adapter.id}] Processing article page: ${canonicalUrl}`);
 
-        const html = await page.content();
+        // If CUHK EZproxy reports that this host isn't configured in EZproxy, fall back to direct navigation
+        const preCheck = detectAuthState({
+            finalUrl: currentUrl,
+            statusCode: ctx.response?.status(),
+            html,
+            authMode: deps.config.authMode,
+        });
+        if (
+            preCheck.status === 'ezproxy_unconfigured' &&
+            isCuhkProxyHost(new URL(request.url).hostname)
+        ) {
+            log.info(
+                `[${adapter.id}] Host ${canonicalHost} is not proxied by CUHK EZproxy; falling back to direct URL: ${canonicalUrl}`,
+            );
+            await page.goto(canonicalUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+            settled = await readSettledPageContent(page);
+            currentUrl = settled.finalUrl;
+            html = settled.html;
+        }
+
         const $ = cheerio.load(html);
         const extractCtx = { url: currentUrl, canonicalUrl, html, $ };
 
         const targets = await adapter.findFullTextTargets(extractCtx);
         await handleAuthAndRateGuards(
             ctx,
+            currentUrl,
             canonicalHost,
             html,
             Boolean(targets.pdfUrl || targets.pdfClickSelector),
@@ -240,14 +282,14 @@ export function createAcademicRouter(deps: AcademicRouterDeps) {
     router.addHandler('HTML_FULLTEXT', async (ctx) => {
         const { request, page, log } = ctx;
         const userData = request.userData;
+        const { html, finalUrl } = await readSettledPageContent(page);
         const canonicalUrl = normalizeCanonicalUrl(
-            userData.canonicalUrl ?? fromCuhkEasyAccessUrl(page.url()),
+            userData.canonicalUrl ?? fromCuhkEasyAccessUrl(finalUrl),
         );
         const canonicalHost = extractCanonicalHost(canonicalUrl);
         const adapter = deps.registry.resolve(canonicalUrl);
-        const html = await page.content();
 
-        await handleAuthAndRateGuards(ctx, canonicalHost, html, true);
+        await handleAuthAndRateGuards(ctx, finalUrl, canonicalHost, html, true);
 
         const paperId = userData.paperId ?? buildPaperId(userData.doi, canonicalUrl);
         const entry = deps.repository.getEntry(paperId);
@@ -255,7 +297,7 @@ export function createAcademicRouter(deps: AcademicRouterDeps) {
 
         const $ = cheerio.load(html);
         const structured = await adapter.extractHtmlBody({
-            url: page.url(),
+            url: finalUrl,
             canonicalUrl,
             html,
             $,

@@ -9,6 +9,124 @@ import {
 } from '../schemas.js';
 import { searchCrossref } from './crossref.js';
 
+export interface PublisherPreset {
+    label: string;
+    openalexIds: string[];
+    matchPatterns: string[];
+}
+
+/**
+ * Verified OpenAlex Publisher IDs for major humanities, social science, and academic publishers.
+ * Used for server-side filtering via `primary_location.source.publisher_lineage:...`.
+ */
+export const PUBLISHER_PRESETS: Record<string, PublisherPreset> = {
+    cambridge: {
+        label: 'Cambridge University Press',
+        openalexIds: ['P4310311721'],
+        matchPatterns: ['cambridge'],
+    },
+    oxford: {
+        label: 'Oxford University Press',
+        openalexIds: ['P4310311648'],
+        matchPatterns: ['oxford', 'oup.com'],
+    },
+    springer: {
+        label: 'Springer / Springer Nature',
+        openalexIds: ['P4310319900', 'P4310319965'],
+        matchPatterns: ['springer'],
+    },
+    elsevier: {
+        label: 'Elsevier (ScienceDirect)',
+        openalexIds: ['P4310320990'],
+        matchPatterns: ['elsevier', 'sciencedirect'],
+    },
+    sciencedirect: {
+        label: 'Elsevier (ScienceDirect)',
+        openalexIds: ['P4310320990'],
+        matchPatterns: ['elsevier', 'sciencedirect'],
+    },
+    brill: {
+        label: 'Brill',
+        openalexIds: ['P4310320561'],
+        matchPatterns: ['brill'],
+    },
+    degruyter: {
+        label: 'De Gruyter',
+        openalexIds: ['P4310313990', 'P4310320322'],
+        matchPatterns: ['degruyter', 'de gruyter'],
+    },
+    'brill-degruyter': {
+        label: 'Brill & De Gruyter',
+        openalexIds: ['P4310320561', 'P4310313990'],
+        matchPatterns: ['brill', 'degruyter', 'de gruyter'],
+    },
+    muse: {
+        label: 'Project MUSE / Johns Hopkins University Press',
+        openalexIds: ['P4310315678', 'P4320800630'],
+        matchPatterns: ['johns hopkins', 'muse.jhu.edu', 'project muse'],
+    },
+    jhup: {
+        label: 'Johns Hopkins University Press',
+        openalexIds: ['P4310315678', 'P4320800630'],
+        matchPatterns: ['johns hopkins', 'muse.jhu.edu'],
+    },
+    pdcnet: {
+        label: 'Philosophy Documentation Center',
+        openalexIds: ['P4310315703'],
+        matchPatterns: ['philosophy documentation', 'pdcnet'],
+    },
+    pdc: {
+        label: 'Philosophy Documentation Center',
+        openalexIds: ['P4310315703'],
+        matchPatterns: ['philosophy documentation', 'pdcnet'],
+    },
+    tandf: {
+        label: 'Taylor & Francis',
+        openalexIds: ['P4310320547'],
+        matchPatterns: ['taylor', 'tandfonline', 'routledge'],
+    },
+    taylor: {
+        label: 'Taylor & Francis',
+        openalexIds: ['P4310320547'],
+        matchPatterns: ['taylor', 'tandfonline', 'routledge'],
+    },
+    routledge: {
+        label: 'Taylor & Francis / Routledge',
+        openalexIds: ['P4310320547'],
+        matchPatterns: ['taylor', 'tandfonline', 'routledge'],
+    },
+    wiley: {
+        label: 'Wiley',
+        openalexIds: ['P4310320595'],
+        matchPatterns: ['wiley'],
+    },
+    sage: {
+        label: 'SAGE Publishing',
+        openalexIds: ['P4310320017'],
+        matchPatterns: ['sage'],
+    },
+    uchicago: {
+        label: 'University of Chicago Press',
+        openalexIds: ['P4310315672'],
+        matchPatterns: ['university of chicago', 'uchicago'],
+    },
+    chicago: {
+        label: 'University of Chicago Press',
+        openalexIds: ['P4310315672'],
+        matchPatterns: ['university of chicago', 'uchicago'],
+    },
+};
+
+/**
+ * Verified OpenAlex Concept IDs for academic disciplines.
+ */
+export const DISCIPLINE_CONCEPT_IDS: Record<Discipline, string[]> = {
+    archaeology: ['C166957645'],
+    history: ['C95457728'],
+    philosophy: ['C138885662'],
+    humanities: ['C95457728', 'C138885662', 'C166957645'],
+};
+
 const OpenAlexAuthorSchema = z.object({
     author: z
         .object({
@@ -311,6 +429,36 @@ export async function searchOpenAlex(
     url.searchParams.set('sort', 'relevance_score:desc');
 
     const filters: string[] = [];
+
+    // Apply discipline concept filter when specific discipline(s) are requested
+    const targetDisciplines =
+        query.disciplines && query.disciplines.length > 0
+            ? query.disciplines
+            : query.discipline !== 'humanities'
+              ? [query.discipline]
+              : [];
+
+    if (targetDisciplines.length > 0) {
+        const conceptIds = Array.from(
+            new Set(targetDisciplines.flatMap((d) => DISCIPLINE_CONCEPT_IDS[d] ?? [])),
+        );
+        if (conceptIds.length > 0) {
+            filters.push(`concepts.id:${conceptIds.join('|')}`);
+        }
+    }
+
+    // Apply publisher filter via OpenAlex publisher_lineage
+    let fallbackPatterns: string[] = [];
+    if (query.publishers && query.publishers.length > 0) {
+        const resolved = await resolveOpenAlexPublishers(query.publishers, options);
+        if (resolved.openalexIds.length > 0) {
+            filters.push(
+                `primary_location.source.publisher_lineage:${resolved.openalexIds.join('|')}`,
+            );
+        }
+        fallbackPatterns = resolved.fallbackPatterns;
+    }
+
     if (query.yearFrom) {
         filters.push(`from_publication_date:${query.yearFrom}-01-01`);
     }
@@ -357,11 +505,17 @@ export async function searchOpenAlex(
     const json = await res.json();
     const parsed = OpenAlexResponseSchema.parse(json);
 
+    const primaryDiscipline = targetDisciplines[0] ?? query.discipline;
     const papers: PaperMetadata[] = [];
     for (const work of parsed.results) {
-        const mapped = mapOpenAlexWorkToMetadata(work, query.discipline);
-        if (mapped) {
-            papers.push(mapped);
+        const mapped = mapOpenAlexWorkToMetadata(work, primaryDiscipline);
+        if (!mapped) continue;
+
+        if (fallbackPatterns.length > 0) {
+            const hay = `${mapped.publisher ?? ''} ${mapped.venue ?? ''} ${mapped.canonicalUrl}`.toLowerCase();
+            if (!fallbackPatterns.some((pat) => hay.includes(pat))) {
+                continue;
+            }
         }
 
         papers.push(mapped);

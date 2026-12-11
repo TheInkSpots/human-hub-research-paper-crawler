@@ -585,3 +585,89 @@ If the personal library grows to thousands of multi-hundred-page PDFs, add an op
   2. Authenticate in browser, verify Drive-style list & grid views render local downloaded PDFs, inspect metadata in right drawer, and stream a PDF in the built-in modal.
   3. Search an un-downloaded Open-Access topic (e.g., `"Aristotle phronesis"` in `Open` mode), click **Download (Free OA)**, watch SSE progress complete, and open the newly downloaded PDF immediately without reloading.
   4. Search a paywalled publisher paper with active CUHK auth (`auth:check` = `ok: true`), click **Download (CUHK)**, verify EZproxy acquisition, catalog update, and immediate searchability in `My Library`.
+
+
+//
+
+### Recommendation: Build **Within This Existing Project** (Same Git Repo)
+
+Keep the web application inside `/Users/momo1971/workspace/human-hub-research-paper` (on a new Git branch like `feat/web-library`) using a clean folder boundary (`src/server/` for the Node.js API + `web/` for the React SPA).
+
+#### Why Same Repo Is Better (Especially When Building with an AI LLM)
+1. **Full Context for the AI LLM:** The LLM can read your existing [`PaperRepository`](file:///Users/momo1971/workspace/human-hub-research-paper/src/storage/repository.ts#L28-L199), [`searchLocalLibrary`](file:///Users/momo1971/workspace/human-hub-research-paper/src/storage/search.ts#L179-L385), [`PaperMetadataSchema`](file:///Users/momo1971/workspace/human-hub-research-paper/src/schemas.ts#L41-L65), and [`runPaperCrawl`](file:///Users/momo1971/workspace/human-hub-research-paper/src/crawler/orchestrator.ts#L147-L250) directly in the same workspace. Separate repos cause DTO drift and force the LLM to guess types across repo boundaries.
+2. **Direct ESM Imports (Zero Duplication):** Your Node.js web server imports `src/` modules directly—no fragile cross-repo paths, no spawning CLI subprocesses, and instant sharing of `data/catalog.jsonl`, `data/papers/`, `auth/cuhk-state.json`, and `.env`.
+3. **One-Command Verification:** After every AI edit, you can validate the entire stack (CLI + Web Server + React build + tests) together, guaranteeing nothing breaks.
+4. **Zero Risk to the CLI:** Putting the web code in `src/server/` and `web/` on a feature branch keeps `src/main.ts` completely untouched.
+
+*(A separate repo is only worth it if the frontend and backend use different languages/teams or are deployed independently to a public cloud host like Vercel.)*
+
+---
+
+### Step-by-Step Build Plan (Optimized for AI LLM Development)
+
+Work **one step per AI prompt/session**, always referencing [web_plan.md](file:///Users/momo1971/workspace/human-hub-research-paper/doc/web_plan.md) as the spec and verifying build + tests before moving to the next step.
+
+#### Step 0 — Git Safety & Baseline Check
+1. Commit your current working CLI code (or tag it, e.g., `v1.0-cli`).
+2. Create an isolated feature branch:
+   ```bash
+   git checkout -b feat/web-library
+   ```
+3. Add `/web/dist/` and `/web/node_modules/` to `.gitignore`.
+4. Confirm baseline passes: `pnpm run build && pnpm test`.
+
+#### Step 1 — Node.js Web Server Skeleton & Basic Auth (`src/server/`)
+- **What to ask the LLM:** Implement Section 5 & Section 3 backend skeleton from [web_plan.md](file:///Users/momo1971/workspace/human-hub-research-paper/doc/web_plan.md):
+  - Install `fastify`, `@fastify/static`, `@fastify/helmet`, `@fastify/rate-limit`.
+  - Add `WEB_HOST`, `WEB_PORT`, `WEB_AUTH_ENABLED`, `WEB_AUTH_USER`, `WEB_AUTH_PASS` to [config.ts](file:///Users/momo1971/workspace/human-hub-research-paper/src/config.ts) and `.env`.
+  - Build `src/server/middleware/basic-auth.ts` (`timingSafeEqual` + IP brute-force rate limit) and `GET /api/system/health`.
+  - Add `pnpm run dev:web` script.
+- **Verify:** `curl` without auth returns `401` + `WWW-Authenticate`; `curl -u admin:P@ssW0rd` returns `200`; unit tests pass.
+
+#### Step 2 — Local Library API & HTTP Range PDF Streaming
+- **What to ask the LLM:** Implement Sections 7.1, 7.2, and 9.1:
+  - `src/server/services/library-service.ts` wrapping [`PaperRepository`](file:///Users/momo1971/workspace/human-hub-research-paper/src/storage/repository.ts#L28-L199) + `fs.watch` auto-reload + in-memory normalized full-text cache.
+  - Endpoints: `GET /api/library`, `GET /api/library/search`, `GET /api/library/summary`, `GET /api/papers/:id`, `GET /api/papers/:id/pdf` (with `206 Partial Content` byte-range streaming, `ETag`, and strict path-traversal guard), `/text`, `/markdown`, `/api/export/bibtex`, `/api/export/csl-json`.
+- **Verify:** Fastify `app.inject()` tests in `tests/web-server.test.ts` pass for search, range requests, and path traversal rejection.
+
+#### Step 3 — Minimalistic Google Drive React UI (MVP: Browse, Search & Read Local PDFs)
+- **What to ask the LLM:** Implement Section 6 (`web/` React 19 + Vite + TypeScript + Tailwind + TanStack Query):
+  - Configure Vite `/api` proxy to `http://127.0.0.1:3001`.
+  - Build the 3-pane Google Drive shell:
+    - **Left Sidebar:** `My Library`, discipline folder tree (`History`, `Archaeology`, `Philosophy`, `Humanities`), storage stats, BibTeX export button.
+    - **Top Omnibar:** Instant debounced local search + filter popover (year, discipline, PDF/HTML format) + List/Grid view toggle.
+    - **Main Canvas:** Dense Drive-style `PaperListView` & clean `PaperGridView`.
+    - **Right Details Drawer:** Metadata, abstract, matched full-text snippets, BibTeX copy, `needsOcr` badge.
+    - **PDF Reader Modal:** Full-screen inline `<iframe src="/api/papers/:id/pdf">` + extracted text / Markdown tab.
+- **Verify:** Run `pnpm run dev:web`, log in with `admin:P@ssW0rd`, browse downloaded PDFs, test full-text search snippets, and open a PDF in the modal.
+
+#### Step 4 — Remote Discovery API & Dual-Mode Download Queue (Zero-Login + CUHK)
+- **What to ask the LLM:** Implement Sections 7.3, 7.4, 7.5, and 8:
+  - `DiscoveryService` wrapping [`searchOpenAlex`](file:///Users/momo1971/workspace/human-hub-research-paper/src/discovery/openalex.ts) (with automatic Crossref fallback) and [`searchOpenDatabases`](file:///Users/momo1971/workspace/human-hub-research-paper/src/discovery/open-databases.ts), cross-referencing every hit against `LibraryService` (`localStatus` + `accessStrategy`).
+  - `AuthStatusService` wrapping [`runAuthCheck`](file:///Users/momo1971/workspace/human-hub-research-paper/src/auth/bootstrap.ts) with 5-minute TTL cache (`GET /api/system/auth-status`).
+  - `JobManager` (single-worker FIFO queue, `AbortController`, `data/web-jobs.json`, auto-routing OA → `open-access-only` and paywalled → `ezproxy`, `1`/`5`/`10` min anti-bot pacing for batches) + SSE stream (`GET /api/jobs/stream`).
+- **Verify:** Automated tests covering OA routing, CUHK expiry handling (`job:auth_expired`), and job cancellation.
+
+#### Step 5 — Online Discovery UI, 1-Click Downloads & Live SSE Queue
+- **What to ask the LLM:** Connect the React UI to Step 4:
+  - Add `Local` / `Online` / `Both` scope switcher in the Top Omnibar + publisher/open-database filter popover + `Sort: Top Cited`.
+  - Add smart action buttons on remote rows: **`Open PDF`** (already downloaded), **`Download (Free OA)`** (zero login), **`Download (CUHK)`** (EZproxy), or **`CUHK Login Required`** warning modal.
+  - Add `+ Import DOI / URL` dialog, multi-select batch **`AcquireModal`** (`1` / `5` / `10` min pacing + ETA), and bottom-right Drive-style live SSE `QueuePanel` toast.
+  - Auto-invalidate TanStack Query `['library']` & `['discover']` caches on `job:paper_done` so downloaded papers appear immediately.
+- **Verify:** Live-test downloading one zero-login OA paper and one CUHK-proxied paper end-to-end from the browser UI.
+
+#### Step 6 — Single-Port Production Packaging & Final Hardening
+- **What to ask the LLM:**
+  - Wire `@fastify/static` in `src/server/index.ts` to serve `web/dist/` with SPA fallback behind Basic Auth.
+  - Add `pnpm run build:web` and `pnpm run start:web` scripts so one command launches the full app on `http://127.0.0.1:3000`.
+  - *(Optional)* If accessing from another device (iPad/phone), put it behind HTTPS via `tailscale serve` or Caddy.
+- **Verify:** `pnpm run build && pnpm run build:web && pnpm test` passes 100%; production `pnpm run start:web` works end-to-end.
+
+---
+
+### Tips for Smooth AI LLM Execution
+- **Anchor every prompt to the spec:** Start each prompt with *"Implement Step N following `doc/web_plan.md`. Do not modify existing CLI behavior in `src/main.ts`."*
+- **Keep steps atomic:** Don't ask the LLM to build Steps 1–5 in one giant prompt; finishing and testing the backend API (Steps 1–2) before scaffolding React (Step 3) eliminates 90% of integration bugs.
+- **Gate every step on tests:** Require `pnpm run build && pnpm test` (and `pnpm run build:web` from Step 3 onward) to pass before moving to the next step.
+
+Whenever you're ready, say **"start Step 1"** and we can build it step by step right here.

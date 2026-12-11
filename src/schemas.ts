@@ -22,6 +22,8 @@ export type SearchSort = z.infer<typeof SearchSortSchema>;
 
 export const SearchQuerySchema = z.object({
     discipline: DisciplineSchema.default('humanities'),
+    disciplines: z.array(DisciplineSchema).optional(),
+    publishers: z.array(z.string().trim().min(1)).optional(),
     terms: z.array(z.string().trim().min(1)).min(1),
     yearFrom: z.number().int().min(1400).max(2100).optional(),
     yearTo: z.number().int().min(1400).max(2100).optional(),

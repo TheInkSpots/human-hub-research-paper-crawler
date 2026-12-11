@@ -86,7 +86,7 @@ describe('AdapterRegistry & offline HTML adapter extraction', () => {
         );
     });
 
-    it('parses CUHK LibGuides A-Z and subject guide HTML with proxy unwrapping', () => {
+    it('parses CUHK LibGuides A-Z and subject guide HTML with proxy unwrapping and skips nested icon links', () => {
         const html = `
         <html>
           <body>
@@ -100,7 +100,12 @@ describe('AdapterRegistry & offline HTML adapter extraction', () => {
             <ul class="s-lg-link-list">
               <li>
                 <a href="https://www-pdcnet-org.easyaccess1.lib.cuhk.edu.hk/PDC_Viewentries-ng/index.jsp">Philosophy Online</a>
-                <div class="s-lg-link-desc">Philosophy journals and reference works.</div>
+                <div class="s-lg-icons">
+                  <ul>
+                    <li><a href="https://login.easyaccess1.lib.cuhk.edu.hk/limited/license/_pdc.pdf">License Agreement</a></li>
+                  </ul>
+                </div>
+                <div class="s-lg-database-desc">Philosophy journals and reference works.</div>
               </li>
             </ul>
           </body>

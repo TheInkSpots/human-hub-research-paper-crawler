@@ -57,8 +57,8 @@ export function parseCuhkLibGuideHtml(
         if (record.success) results.push(record.data);
     });
 
-    // Pattern 2: Subject guide database link lists (.s-lg-link-list li)
-    $('.s-lg-link-list li, .s-lg-db-list li').each((_, el) => {
+    // Pattern 2: Subject guide database link lists (direct children only so nested icon lists are skipped)
+    $('.s-lg-link-list > li, .s-lg-db-list > li').each((_, el) => {
         const linkEl = $(el).find('a[href]').first();
         const name = linkEl.text().replace(/\s+/g, ' ').trim();
         const href = resolveHref(linkEl.attr('href'), guideUrl);

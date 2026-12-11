@@ -81,7 +81,7 @@ export function loadConfig(overrides?: Partial<AppConfig>): AppConfig {
         cuhkProxyPrefix:
             overrides?.cuhkProxyPrefix ??
             process.env.CUHK_PROXY_PREFIX ??
-            'https://easyaccess1.lib.cuhk.edu.hk/login?url=',
+            'https://easyaccess1.lib.cuhk.edu.hk/login?qurl=',
         proquestAccountId:
             overrides?.proquestAccountId ?? process.env.PROQUEST_ACCOUNT_ID ?? '10371',
         authDir,

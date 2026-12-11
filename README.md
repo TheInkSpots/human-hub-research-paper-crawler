@@ -26,7 +26,7 @@ pnpm start open --query "Late Bronze Age" --discipline archaeology --sources zen
 ### Option B — With CUHK University Account (Paywalled Publishers + Open Access)
 ```bash
 # 1. Install dependencies & Chromium
-pnpm install && pnpm exec playwright install chromium && cp .env.example .env
+pnpm install && npx playwright install chromium && cp .env.example .env
 
 # 2. Log into CUHK Easy Access + 2FA once (saves cookies locally to auth/cuhk-state.json)
 pnpm run auth:login --publishers yale,pdcnet,proquest,sciencedirect
@@ -328,7 +328,13 @@ Search OpenAlex, save normalized metadata to `data/catalog.jsonl`, and optionall
 
 ```bash
 # History example
-pnpm start discover   --query "Late Bronze Age Collapse Mediterranean"   --discipline history   --year-from 2015   --limit 5   --enrich-unpaywall  --download-oa
+pnpm start discover \
+  --query "Late Bronze Age Collapse Mediterranean" \
+  --discipline history \
+  --year-from 2015 \
+  --limit 5 \
+  --enrich-unpaywall \
+  --download-oa
 
 # Archaeology example filtered by specific publishers
 pnpm start discover \
@@ -340,7 +346,11 @@ pnpm start discover \
   --download-oa
 
 # Philosophy example
-pnpm start discover   --query "Aristotle practical wisdom phronesis"   --discipline philosophy   --limit 5   --enrich-unpaywall
+pnpm start discover \
+  --query "Aristotle practical wisdom phronesis" \
+  --discipline philosophy \
+  --limit 5 \
+  --enrich-unpaywall
 
 # Forward citation chaining ("Cited by" on an OpenAlex Work ID)
 pnpm start discover --cited-by W2741809807 --limit 10

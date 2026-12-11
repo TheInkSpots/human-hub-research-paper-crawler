@@ -3,6 +3,7 @@ import type { AuthMode } from '../schemas.js';
 export type SessionHealthStatus =
     | 'ok'
     | 'auth_expired'
+    | 'ezproxy_unconfigured'
     | 'paywalled'
     | 'rate_limited'
     | 'captcha_challenge';
@@ -57,6 +58,13 @@ const LOGIN_URL_PATTERNS: RegExp[] = [
     /\/my-account\/institutional-login/i,
 ];
 
+const EZPROXY_UNCONFIGURED_MARKERS: RegExp[] = [
+    /ezproxy administrator must first authorize/i,
+    /hostname is not configured in ezproxy/i,
+    /need host/i,
+    /this resource is not accessible via easy access/i,
+];
+
 const CAPTCHA_MARKERS: RegExp[] = [
     /just a moment\.\.\./i,
     /cf-browser-verification/i,
@@ -100,7 +108,8 @@ export function isLoginRedirectUrl(urlString: string): boolean {
 
 /**
  * Inspects final URL, HTTP status, and HTML content to detect expired university
- * logins, anti-bot CAPTCHA interstitials, HTTP rate limits, or paywall fallbacks.
+ * logins, unconfigured EZproxy hosts, anti-bot CAPTCHA interstitials, HTTP rate limits,
+ * or paywall fallbacks.
  */
 export function detectAuthState(params: {
     finalUrl: string;
@@ -110,9 +119,19 @@ export function detectAuthState(params: {
     hasFullTextLink?: boolean;
 }): AuthDetectionResult {
     const { finalUrl, statusCode, html = '', authMode, hasFullTextLink = false } = params;
+    const sample = html.slice(0, 60_000);
 
     if (statusCode === 429) {
         return { status: 'rate_limited', reason: 'HTTP 429 Too Many Requests' };
+    }
+
+    // Check unconfigured EZproxy host message BEFORE generic login URL check
+    // because EZproxy often renders this error on easyaccess*.lib.cuhk.edu.hk/login
+    if (sample.length > 0 && EZPROXY_UNCONFIGURED_MARKERS.some((p) => p.test(sample))) {
+        return {
+            status: 'ezproxy_unconfigured',
+            reason: 'Target host is not configured in CUHK Easy Access (EZproxy)',
+        };
     }
 
     if (isLoginRedirectUrl(finalUrl)) {
@@ -127,7 +146,6 @@ export function detectAuthState(params: {
     }
 
     // Check CAPTCHA/bot challenge before generic 403/paywall checks
-    const sample = html.slice(0, 60_000);
     if (CAPTCHA_MARKERS.some((pattern) => pattern.test(sample))) {
         return {
             status: 'captcha_challenge',

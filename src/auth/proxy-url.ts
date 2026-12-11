@@ -29,8 +29,6 @@ const KNOWN_CANONICAL_HOSTS: Record<string, string> = {
 };
 
 /**
-<<<<<<< HEAD
-=======
  * Open repositories, diamond-OA journals, and resolver domains that should never be routed through CUHK EZproxy.
  */
 const NON_PROXIED_OPEN_HOSTS = [
@@ -59,7 +57,6 @@ const NON_PROXIED_OPEN_HOSTS = [
 ];
 
 /**
->>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
  * Checks whether a hostname belongs to CUHK Easy Access (EZproxy).
  */
 export function isCuhkProxyHost(hostname: string): boolean {
@@ -67,7 +64,18 @@ export function isCuhkProxyHost(hostname: string): boolean {
 }
 
 /**
+ * Checks whether a hostname is a public open-access repository or resolver that EZproxy does not proxy.
+ */
+export function isOpenRepositoryHost(hostname: string): boolean {
+    const host = hostname.toLowerCase();
+    return NON_PROXIED_OPEN_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+}
+
+/**
  * Rewrites a canonical publisher URL through the CUHK Easy Access proxy login prefix.
+ * Per EZproxy spec:
+ * - `?qurl=` expects URL-encoded targets (`encodeURIComponent(url)`) — official CUHK bookmarklet format
+ * - `?url=` expects a raw, unencoded target URL
  * If the URL is already proxied or points to CUHK Library itself, returns it unchanged.
  */
 export function toCuhkEasyAccessUrl(canonicalUrl: string, proxyPrefix: string): string {
@@ -77,6 +85,9 @@ export function toCuhkEasyAccessUrl(canonicalUrl: string, proxyPrefix: string): 
     }
     if (parsed.hostname.endsWith('.lib.cuhk.edu.hk') || parsed.hostname === 'lib.cuhk.edu.hk') {
         return canonicalUrl;
+    }
+    if (/[?&]url=$/i.test(proxyPrefix)) {
+        return `${proxyPrefix}${canonicalUrl}`;
     }
     return `${proxyPrefix}${encodeURIComponent(canonicalUrl)}`;
 }
@@ -97,13 +108,17 @@ export function ensureProquestAccountId(urlString: string, accountId: string): s
  *
  * Supports both:
  * 1. Proxy login entry URLs:
- *    `https://easyaccess1.lib.cuhk.edu.hk/login?url=https%3A%2F%2Fwww.cambridge.org%2F...`
+ *    `https://easyaccess.lib.cuhk.edu.hk/login?qurl=https%3A%2F%2Fwww.cambridge.org%2F...`
+ *    `https://easyaccess.lib.cuhk.edu.hk/login?url=https://www.cambridge.org/...`
  * 2. Rewritten EZproxy host URLs:
  *    `https://ehrafarchaeology-yale-edu.easyaccess1.lib.cuhk.edu.hk/ehrafa/`
  *    -> `https://ehrafarchaeology.yale.edu/ehrafa/`
  */
 export function fromCuhkEasyAccessUrl(proxiedUrl: string): string {
-    const parsed = new URL(proxiedUrl);
+    const normalizedInput = /^https?:\/\//i.test(proxiedUrl.trim())
+        ? proxiedUrl.trim()
+        : `https://${proxiedUrl.trim()}`;
+    const parsed = new URL(normalizedInput);
     const match = CUHK_PROXY_HOST_PATTERN.exec(parsed.hostname.toLowerCase());
     if (!match) {
         return proxiedUrl;
@@ -111,9 +126,9 @@ export function fromCuhkEasyAccessUrl(proxiedUrl: string): string {
 
     const encodedHost = match.groups?.encodedHost;
 
-    // Case 1: Login gateway URL (`easyaccess1.lib.cuhk.edu.hk/login?url=...`)
+    // Case 1: Login gateway URL (`easyaccess.lib.cuhk.edu.hk/login?qurl=...` or `?url=...`)
     if (!encodedHost) {
-        const targetParam = parsed.searchParams.get('url') ?? parsed.searchParams.get('qurl');
+        const targetParam = parsed.searchParams.get('qurl') ?? parsed.searchParams.get('url');
         if (targetParam) {
             try {
                 return new URL(targetParam).toString();
@@ -128,22 +143,25 @@ export function fromCuhkEasyAccessUrl(proxiedUrl: string): string {
     const restoredHost =
         KNOWN_CANONICAL_HOSTS[encodedHost] ?? encodedHost.replace(/-/g, '.');
 
-    const restored = new URL(proxiedUrl);
+    const restored = new URL(normalizedInput);
     restored.hostname = restoredHost;
     return restored.toString();
 }
 
 /**
  * Extracts the canonical hostname for adapter routing, stripping CUHK Easy Access wrapping.
+ * Accepts either a full URL or a bare hostname safely.
  */
 export function extractCanonicalHost(urlInput: string | URL): string {
-    const urlStr = typeof urlInput === 'string' ? urlInput : urlInput.toString();
-    const canonical = fromCuhkEasyAccessUrl(urlStr);
+    const raw = (typeof urlInput === 'string' ? urlInput : urlInput.toString()).trim();
+    const asUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    const canonical = fromCuhkEasyAccessUrl(asUrl);
     return new URL(canonical).hostname.toLowerCase();
 }
 
 /**
- * Strips common tracking parameters from canonical URLs for cleaner deduplication.
+ * Strips common tracking and transient cookie-check parameters from canonical URLs
+ * for cleaner deduplication.
  */
 export function normalizeCanonicalUrl(urlInput: string): string {
     const canonical = fromCuhkEasyAccessUrl(urlInput);
@@ -160,6 +178,11 @@ export function normalizeCanonicalUrl(urlInput: string): string {
     ];
     for (const key of trackingParams) {
         parsed.searchParams.delete(key);
+    }
+    // Strip transient Springer cookie-check bounce params (`?error=cookies_not_supported&code=...`)
+    if (parsed.searchParams.get('error') === 'cookies_not_supported') {
+        parsed.searchParams.delete('error');
+        parsed.searchParams.delete('code');
     }
     parsed.hash = '';
     return parsed.toString();

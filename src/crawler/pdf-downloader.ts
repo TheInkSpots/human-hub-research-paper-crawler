@@ -71,7 +71,7 @@ export interface PlaywrightPdfDownloadOptions {
  * Tier 2 & 3: Acquires an institutional/authenticated PDF using all three web patterns:
  * 1. Playwright `context.request.get` (inherits EZproxy/Shibboleth cookies cleanly)
  * 2. Browser download event (`page.waitForEvent('download')`) on click-triggered buttons
- * 3. Network response interception (`page.on('response')` for `application/pdf`)
+ * 3. Network response interception (`page.on('response')` for PDF / octet-stream payloads)
  */
 export async function downloadPdfViaPlaywright(
     page: Page,
@@ -140,9 +140,12 @@ export async function downloadPdfViaPlaywright(
     if (options.pdfUrl) {
         const captured: { pdf: Buffer | null } = { pdf: null };
         const onResponse = async (res: Response) => {
-            if (captured.pdf) return;
+            if (captured.pdf || !res.ok()) return;
             const contentType = (res.headers()['content-type'] ?? '').toLowerCase();
-            if (contentType.includes('application/pdf') && res.ok()) {
+            const isBinaryCandidate =
+                contentType.includes('application/pdf') ||
+                contentType.includes('application/octet-stream');
+            if (isBinaryCandidate) {
                 try {
                     const body = await res.body();
                     if (isValidPdfBuffer(body)) {
@@ -162,7 +165,11 @@ export async function downloadPdfViaPlaywright(
             }).catch(() => {
                 // Navigation may abort when Chromium hands off a PDF stream; handled via listener
             });
-            await page.waitForTimeout(2_000);
+            // Poll briefly for async viewer PDF streams (e.g. PDF.js / DBpia viewers)
+            const deadline = Date.now() + 3_500;
+            while (!captured.pdf && Date.now() < deadline) {
+                await page.waitForTimeout(250);
+            }
         } finally {
             page.off('response', onResponse);
         }

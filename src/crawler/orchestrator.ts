@@ -5,6 +5,7 @@ import { applyStorageStateToContext, loadStorageState } from '../auth/bootstrap.
 import {
     ensureProquestAccountId,
     extractCanonicalHost,
+    isOpenRepositoryHost,
     normalizeCanonicalUrl,
     toCuhkEasyAccessUrl,
 } from '../auth/proxy-url.js';
@@ -39,6 +40,7 @@ export interface OrchestratorRunOptions {
     resume?: boolean;
     dryRun?: boolean;
     extractPdfText?: boolean;
+    resolveRedirects?: boolean;
     registry?: AdapterRegistry;
 }
 
@@ -127,7 +129,12 @@ export function buildOutboundUrl(
     config: AppConfig,
 ): string {
     const withProquest = ensureProquestAccountId(canonicalUrl, config.proquestAccountId);
-    if (config.authMode === 'ezproxy' && adapterAuthStrategy === 'ezproxy') {
+    const host = extractCanonicalHost(withProquest);
+    if (
+        config.authMode === 'ezproxy' &&
+        adapterAuthStrategy === 'ezproxy' &&
+        !isOpenRepositoryHost(host)
+    ) {
         return toCuhkEasyAccessUrl(withProquest, config.cuhkProxyPrefix);
     }
     return withProquest;
@@ -145,6 +152,7 @@ export async function runPaperCrawl(
     const registry = options.registry ?? defaultAdapterRegistry;
     const limit = Math.max(1, options.limit ?? config.defaultLimit);
     const extractPdfText = options.extractPdfText ?? true;
+    const shouldResolveRedirects = options.resolveRedirects ?? !options.dryRun;
 
     const stats: CrawlRunStats = {
         processed: 0,
@@ -170,9 +178,15 @@ export async function runPaperCrawl(
     for (const target of options.targets) {
         if (tier1Tasks.length + tier3Requests.length >= limit) break;
 
-        const canonicalUrl = normalizeCanonicalUrl(target.url);
+        const resolvedRawUrl = shouldResolveRedirects
+            ? await resolveRedirectorUrl(target.url)
+            : target.url;
+        const canonicalUrl = normalizeCanonicalUrl(resolvedRawUrl);
         const doi = normalizeDoi(target.doi ?? target.metadataSeed?.doi);
-        const paperId = buildPaperId(doi, canonicalUrl);
+        // Preserve existing non-DOI catalog ID when resolving handle redirects to avoid duplicates
+        const paperId = doi
+            ? buildPaperId(doi, canonicalUrl)
+            : (target.metadataSeed?.id ?? buildPaperId(undefined, canonicalUrl));
 
         if (seenIds.has(paperId)) continue;
         seenIds.add(paperId);
@@ -384,6 +398,9 @@ export async function runPaperCrawl(
         maxRequestRetries: 1,
         navigationTimeoutSecs: 45,
         requestHandlerTimeoutSecs: 90,
+        // Let our router's handleAuthAndRateGuards inspect 401/403/429 pages
+        // (Cloudflare, paywalls, CUHK SSO) instead of Crawlee retiring sessions prematurely.
+        blockedStatusCodes: [],
         launchContext: {
             launchOptions: {
                 headless: config.headless,
@@ -398,10 +415,10 @@ export async function runPaperCrawl(
                 }
 
                 // Enforce per-domain politeness delay & circuit breaker
-                const canonicalHost = extractCanonicalHost(
-                    (request.userData?.canonicalUrl as string | undefined) ?? request.url,
-                );
-                const adapter = registry.resolve(canonicalHost);
+                const targetUrl =
+                    (request.userData?.canonicalUrl as string | undefined) ?? request.url;
+                const canonicalHost = extractCanonicalHost(targetUrl);
+                const adapter = registry.resolve(targetUrl);
                 await rateLimiter.acquire(canonicalHost, adapter.minDelayMs);
 
                 // Block heavy media/fonts while preserving JS, XHR, and PDF streams
