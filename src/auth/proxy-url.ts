@@ -29,6 +29,37 @@ const KNOWN_CANONICAL_HOSTS: Record<string, string> = {
 };
 
 /**
+<<<<<<< HEAD
+=======
+ * Open repositories, diamond-OA journals, and resolver domains that should never be routed through CUHK EZproxy.
+ */
+const NON_PROXIED_OPEN_HOSTS = [
+    'figshare.com',
+    'arxiv.org',
+    'zenodo.org',
+    'osf.io',
+    'biorxiv.org',
+    'medrxiv.org',
+    'journals.plos.org',
+    'egusphere.copernicus.org',
+    'doaj.org',
+    'core.ac.uk',
+    'philarchive.org',
+    'philpapers.org',
+    'philsci-archive.pitt.edu',
+    'openlibhums.org',
+    'openhumanitiesdata.metajnl.com',
+    'openarchaeologydata.metajnl.com',
+    'archaeologydataservice.ac.uk',
+    'scienceopen.com',
+    'journals.publishing.umich.edu',
+    'hdl.handle.net',
+    'doi.org',
+    'dx.doi.org',
+];
+
+/**
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
  * Checks whether a hostname belongs to CUHK Easy Access (EZproxy).
  */
 export function isCuhkProxyHost(hostname: string): boolean {

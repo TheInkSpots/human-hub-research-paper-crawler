@@ -51,6 +51,76 @@ export interface PlannedCrawlTarget {
     skipReason?: string;
 }
 
+<<<<<<< HEAD
+=======
+const REDIRECTOR_HOSTS = new Set(['doi.org', 'dx.doi.org', 'hdl.handle.net']);
+
+function isNetworkTransportError(err: unknown): boolean {
+    const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+    const causeMsg =
+        err instanceof Error && err.cause instanceof Error
+            ? err.cause.message.toLowerCase()
+            : '';
+    const combined = `${msg} ${causeMsg}`;
+    return (
+        combined.includes('fetch failed') ||
+        combined.includes('econnreset') ||
+        combined.includes('econnrefused') ||
+        combined.includes('enotfound') ||
+        combined.includes('etimedout') ||
+        combined.includes('socket hang up') ||
+        combined.includes('und_err_') ||
+        combined.includes('err_empty_response') ||
+        combined.includes('aborted')
+    );
+}
+
+/**
+ * Resolves `doi.org` or `hdl.handle.net` redirectors to their first real publisher landing URL
+ * using `redirect: 'manual'` so we do NOT trigger unauthenticated publisher bounce redirects
+ * (e.g., PDCNet `/collection-anonymous/search` or Springer `?error=cookies_not_supported`).
+ */
+export async function resolveRedirectorUrl(
+    urlString: string,
+    fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+    let current = urlString;
+    for (let hop = 0; hop < 4; hop++) {
+        let parsed: URL;
+        try {
+            parsed = new URL(current);
+        } catch {
+            return current;
+        }
+        if (!REDIRECTOR_HOSTS.has(parsed.hostname.toLowerCase())) {
+            return current;
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8_000);
+        try {
+            const res = await fetchImpl(current, {
+                method: 'HEAD',
+                redirect: 'manual',
+                signal: controller.signal,
+                headers: { 'User-Agent': 'human-hub-research-paper/1.0' },
+            });
+            const location = res.headers.get('location');
+            if (location && res.status >= 300 && res.status < 400) {
+                current = new URL(location, current).toString();
+                continue;
+            }
+            return current;
+        } catch {
+            return current;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+    return current;
+}
+
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 /**
  * Resolves outbound navigation URL based on the active AuthMode and target adapter.
  */
@@ -231,9 +301,25 @@ export async function runPaperCrawl(
             });
             stats.pdfsDownloaded += 1;
         } catch (err) {
-            // If direct OA fetch fails (e.g., publisher blocks raw fetch), escalate to Tier 3 Playwright
             const adapter = registry.resolve(item.canonicalUrl);
             const outboundUrl = buildOutboundUrl(item.canonicalUrl, adapter.authStrategy, config);
+            const sameUnreachableHost =
+                extractCanonicalHost(outboundUrl) === host && isNetworkTransportError(err);
+            const rawPdfUrlFallback =
+                outboundUrl === oaPdfUrl || /\.pdf(?:$|\?)/i.test(outboundUrl);
+
+            // Don't spin up Playwright to call page.goto() on a raw .pdf URL or an unreachable host
+            // that already dropped the TCP connection (prevents noisy net::ERR_EMPTY_RESPONSE retries).
+            if (sameUnreachableHost || (rawPdfUrlFallback && isNetworkTransportError(err))) {
+                stats.errors += 1;
+                console.warn(
+                    `[Tier 1] Unreachable OA host (${host}) for ${item.paperId}: ${(err as Error).message} — skipping browser fallback.`,
+                );
+                continue;
+            }
+
+            // Otherwise (e.g. HTTP 403/Cloudflare/HTML interstitial on a separate landing page),
+            // escalate cleanly to Tier 3 Playwright.
             console.warn(
                 `[Tier 1 -> Tier 3] Direct OA PDF fetch failed for ${item.paperId}: ${(err as Error).message}`,
             );

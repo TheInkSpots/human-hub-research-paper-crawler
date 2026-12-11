@@ -17,12 +17,16 @@ export const AuthModeSchema = z.enum([
 ]);
 export type AuthMode = z.infer<typeof AuthModeSchema>;
 
+export const SearchSortSchema = z.enum(['relevance', 'citations']);
+export type SearchSort = z.infer<typeof SearchSortSchema>;
+
 export const SearchQuerySchema = z.object({
     discipline: DisciplineSchema.default('humanities'),
     terms: z.array(z.string().trim().min(1)).min(1),
     yearFrom: z.number().int().min(1400).max(2100).optional(),
     yearTo: z.number().int().min(1400).max(2100).optional(),
     openAccessOnly: z.boolean().default(false),
+    sort: SearchSortSchema.default('relevance'),
     maxResults: z.number().int().positive().max(200).default(10),
 });
 export type SearchQuery = z.infer<typeof SearchQuerySchema>;

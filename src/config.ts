@@ -17,6 +17,8 @@ export interface AppConfig {
     exportsDir: string;
     contactEmail: string;
     elsevierApiKey?: string;
+    coreApiKey?: string;
+    openalexApiKey?: string;
     defaultLimit: number;
     maxConcurrency: number;
     minDomainDelayMs: number;
@@ -95,6 +97,8 @@ export function loadConfig(overrides?: Partial<AppConfig>): AppConfig {
         contactEmail:
             overrides?.contactEmail ?? process.env.CONTACT_EMAIL ?? 'researcher@example.edu',
         elsevierApiKey: overrides?.elsevierApiKey ?? (process.env.ELSEVIER_API_KEY || undefined),
+        coreApiKey: overrides?.coreApiKey ?? (process.env.CORE_API_KEY || undefined),
+        openalexApiKey: overrides?.openalexApiKey ?? (process.env.OPENALEX_API_KEY || undefined),
         defaultLimit:
             overrides?.defaultLimit ?? parseIntEnv(process.env.DEFAULT_LIMIT, 10),
         maxConcurrency:

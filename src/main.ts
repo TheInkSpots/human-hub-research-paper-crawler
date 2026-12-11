@@ -9,8 +9,31 @@ import { defaultAdapterRegistry } from './adapters/registry.js';
 import { runAuthCheck, runAuthLogin } from './auth/bootstrap.js';
 import { loadConfig } from './config.js';
 import { runPaperCrawl, type CrawlTargetInput } from './crawler/orchestrator.js';
+<<<<<<< HEAD
 import { resolveDoiViaCrossref } from './discovery/crossref.js';
 import { fetchOpenAlexCitedBy, searchOpenAlex } from './discovery/openalex.js';
+=======
+import {
+    computePacedDelayMs,
+    estimatePacedSchedule,
+    formatDuration,
+    interruptibleSleep,
+    parseIntervalMinutes,
+    runPacedDownload,
+} from './crawler/paced-downloader.js';
+import { resolveDoiViaCrossref } from './discovery/crossref.js';
+import {
+    getDefaultOpenSourcesForDiscipline,
+    OPEN_DATABASE_PRESETS,
+    resolveOpenDoi,
+    searchOpenDatabases,
+} from './discovery/open-databases.js';
+import {
+    fetchOpenAlexCitedBy,
+    PUBLISHER_PRESETS,
+    searchOpenAlex,
+} from './discovery/openalex.js';
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
 import { lookupUnpaywall } from './discovery/unpaywall.js';
 import { extractPdfTextFromFile } from './extractors/pdf-text.js';
 import {
@@ -18,6 +41,7 @@ import {
     DisciplineSchema,
     normalizeDoi,
     SearchQuerySchema,
+    SearchSortSchema,
 } from './schemas.js';
 import { exportCatalogToFiles } from './storage/exporters.js';
 import { PaperRepository, writeFileAtomic } from './storage/repository.js';
@@ -41,9 +65,51 @@ Usage:
   pnpm start <command> [options]
 
 Commands:
+<<<<<<< HEAD
   discover   Search OpenAlex (+ optional Unpaywall OA lookup & Tier 1 OA PDF download)
              --query <text>          Required search query (e.g. '"Karahantepe" "Pre-Pottery Neolithic"')
              --discipline <name>     archaeology | history | philosophy | humanities (default: humanities)
+=======
+  open       Search & download papers from FREE open-access databases (NO university account required!)
+             --query, -q <text>      Search query (e.g. 'Aristotle phronesis')
+             --keywords, -k <k1,k2>  Comma-separated keywords (can combine with --query)
+             --sources, -s <list>    Open databases (e.g. doaj,zenodo,openalex-oa,core,philpapers,philsci,ergo,phimp,olh,johd,rdjhss,joad,ads,scienceopen or 'all')
+             --discipline, -d <name> archaeology | history | philosophy | humanities (default: humanities)
+             --urls <u1,u2,...>      Direct open-access article/PDF URLs (e.g. Zenodo, OLH, JSTOR Open)
+             --dois <d1,d2,...>      Direct DOIs (resolved via Zenodo + Crossref + DataCite + Unpaywall)
+             --year-from <YYYY>      Filter start publication year
+             --year-to <YYYY>        Filter end publication year
+             --limit, -l <N>         Max papers to discover/download (default: 5)
+             --interval, -i <min>    Optional pacing between downloads in minutes (e.g. 1, 5, 10)
+             --no-jitter             Disable +/-15% random jitter when --interval is set
+             --discover-only         Search & save metadata to catalog without downloading PDFs
+             --headed                Run Playwright visibly if HTML/PDF browser fallback is needed
+             --dry-run               Preview matched open-access papers without saving or downloading
+             --list-sources          List all supported free open-access research databases
+
+  download   Discover & download papers by publisher, discipline, and keywords on a paced anti-bot schedule
+             --publishers, -p <list> Comma-separated publishers (e.g. cambridge,oxford,springer,elsevier,brill,degruyter,muse,pdcnet,wiley,tandf,sage,uchicago)
+             --discipline, -d <list> Comma-separated disciplines: archaeology | history | philosophy | humanities
+             --query, -q <text>      Search query (e.g. '"Late Bronze Age" collapse')
+             --keywords, -k <k1,k2>  Comma-separated keywords (can combine with --query)
+             --sort <mode>           relevance (default) | citations (re-rank top relevant papers by citation count)
+             --interval, -i <min>    Minutes between each paper download: 1, 5, 10 (or 1m/5m/10m; default: 1)
+             --no-jitter             Disable +/-15% human-like random timing jitter
+             --auth-mode <mode>      open-access-only | ezproxy | shibboleth | campus-vpn
+             --year-from <YYYY>      Filter start publication year
+             --year-to <YYYY>        Filter end publication year
+             --oa-only               Only select Open Access papers
+             --limit, -l <N>         Max papers to download (default: 5)
+             --headed                Run Playwright visibly (non-headless)
+             --dry-run               Preview matched papers & estimated total process time without downloading
+             --list-publishers       Show all built-in publisher presets
+
+  discover   Search OpenAlex (with automatic Crossref fallback on 429) + optional Unpaywall OA lookup
+             --query <text>          Required search query (e.g. '"Karahantepe" "Pre-Pottery Neolithic"')
+             --discipline <name>     archaeology | history | philosophy | humanities (default: humanities)
+             --publishers <p1,p2>    Optional comma-separated publisher filter (e.g. cambridge,springer)
+             --sort <mode>           relevance (default) | citations (top-cited relevant papers)
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
              --year-from <YYYY>      Filter start publication year
              --year-to <YYYY>        Filter end publication year
              --oa-only               Only return Open Access papers
@@ -84,13 +150,464 @@ function splitCsv(value: string | undefined): string[] {
         .filter(Boolean);
 }
 
+<<<<<<< HEAD
 async function handleDiscover(args: string[]): Promise<void> {
+=======
+/**
+ * Strips leading `--` separators passed through by `pnpm run <script> -- --flag`.
+ */
+function stripLeadingDashDash(args: string[]): string[] {
+    return args[0] === '--' ? args.slice(1) : args;
+}
+
+async function handleOpen(rawArgs: string[]): Promise<void> {
+    const args = stripLeadingDashDash(rawArgs);
+    const baseConfig = loadConfig();
+    const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: {
+            query: { type: 'string', short: 'q' },
+            keywords: { type: 'string', short: 'k' },
+            sources: { type: 'string', short: 's' },
+            discipline: { type: 'string', short: 'd', default: 'humanities' },
+            urls: { type: 'string' },
+            dois: { type: 'string' },
+            'year-from': { type: 'string' },
+            'year-to': { type: 'string' },
+            limit: { type: 'string', short: 'l', default: '5' },
+            interval: { type: 'string', short: 'i' },
+            'no-jitter': { type: 'boolean', default: false },
+            'discover-only': { type: 'boolean', default: false },
+            headed: { type: 'boolean', default: false },
+            'dry-run': { type: 'boolean', default: false },
+            'list-sources': { type: 'boolean', default: false },
+        },
+        strict: true,
+    });
+
+    if (values['list-sources']) {
+        console.log('\nSupported Free Open-Access Research Databases (no university login required):\n');
+        for (const [id, preset] of Object.entries(OPEN_DATABASE_PRESETS)) {
+            if (id === 'philarchive') continue; // alias of philpapers
+            const focus = preset.disciplineFocus.padEnd(11);
+            const aliasNote = id === 'philpapers' ? ' (alias: philarchive)' : '';
+            console.log(
+                `- ${id.padEnd(13)} | ${focus} | ${preset.name}${aliasNote}\n  ${preset.description}\n  ${preset.homepage}`,
+            );
+        }
+        console.log('\nDefault sources by discipline:');
+        for (const d of ['philosophy', 'archaeology', 'history', 'humanities'] as const) {
+            console.log(`  - ${d.padEnd(11)}: ${getDefaultOpenSourcesForDiscipline(d).join(', ')}`);
+        }
+        console.log('\nUse "--sources all" to query all open databases at once, or pass "--dois" / "--urls" for direct legal OA downloads.');
+        return;
+    }
+
+    const discipline = DisciplineSchema.parse((values.discipline ?? 'humanities').toLowerCase());
+    const limit = Math.max(1, Number.parseInt(values.limit ?? '5', 10));
+    const intervalMinutes = values.interval ? parseIntervalMinutes(values.interval) : 0;
+    const jitterEnabled = !values['no-jitter'];
+
+    // Always force open-access-only mode so no CUHK cookies or proxy are ever required
+    const config = {
+        ...baseConfig,
+        authMode: 'open-access-only' as const,
+        headless: values.headed ? false : baseConfig.headless,
+    };
+
+    const queryParts = [
+        ...(values.query ? [values.query.trim()] : []),
+        ...splitCsv(values.keywords),
+        ...positionals.map((s) => s.trim()),
+    ].filter(Boolean);
+    const combinedQuery = queryParts.join(' ').trim();
+    const directUrls = splitCsv(values.urls);
+    const directDois = splitCsv(values.dois);
+
+    if (!combinedQuery && directUrls.length === 0 && directDois.length === 0) {
+        throw new Error(
+            'Provide --query "<terms>" (or --keywords), --dois "<d1,d2>", --urls "<u1,u2>", or run "--list-sources".',
+        );
+    }
+
+    const repo = new PaperRepository({
+        dataDir: config.dataDir,
+        papersDir: config.papersDir,
+        catalogPath: config.catalogPath,
+    });
+
+    const targets: CrawlTargetInput[] = [];
+    const discoveredPapers = [];
+
+    if (combinedQuery) {
+        const requestedSources = splitCsv(values.sources);
+        const effectiveSources =
+            requestedSources.length > 0
+                ? requestedSources
+                : getDefaultOpenSourcesForDiscipline(discipline);
+
+        console.log(
+            `Searching open-access databases [${effectiveSources.join(', ')}] (discipline=${discipline}, no university login required): "${combinedQuery}" (limit=${limit})...`,
+        );
+
+        const searchResult = await searchOpenDatabases({
+            query: combinedQuery,
+            sources: requestedSources.length > 0 ? requestedSources : undefined,
+            discipline,
+            yearFrom: values['year-from'] ? Number.parseInt(values['year-from'], 10) : undefined,
+            yearTo: values['year-to'] ? Number.parseInt(values['year-to'], 10) : undefined,
+            limit,
+            enrichUnpaywall: true,
+            contactEmail: config.contactEmail,
+            coreApiKey: config.coreApiKey,
+            openalexApiKey: config.openalexApiKey,
+        });
+
+        const countSummary = Object.entries(searchResult.sourceCounts)
+            .map(([src, count]) => `${src}=${count}`)
+            .join(', ');
+        if (countSummary) {
+            console.log(`Source hits: ${countSummary}`);
+        }
+        for (const warning of searchResult.warnings) {
+            console.warn(`Warning: ${warning}`);
+        }
+
+        discoveredPapers.push(...searchResult.papers);
+        for (const p of searchResult.papers) {
+            targets.push({
+                url: p.canonicalUrl,
+                doi: p.doi,
+                discipline: p.discipline ?? discipline,
+                sourceDatabase: p.sourceDatabase,
+                oaPdfUrl: p.oaPdfUrl,
+                metadataSeed: p,
+            });
+        }
+    }
+
+    for (const url of directUrls) {
+        targets.push({
+            url,
+            discipline,
+            sourceDatabase: 'open-direct-url',
+        });
+    }
+
+    for (const rawDoi of directDois) {
+        const doi = normalizeDoi(rawDoi);
+        if (!doi) {
+            console.warn(`Skipping invalid DOI: ${rawDoi}`);
+            continue;
+        }
+        const resolved = await resolveOpenDoi(doi, {
+            discipline,
+            contactEmail: config.contactEmail,
+        });
+        if (resolved) {
+            discoveredPapers.push(resolved);
+        }
+        targets.push({
+            url: resolved?.canonicalUrl ?? `https://doi.org/${doi}`,
+            doi,
+            discipline: resolved?.discipline ?? discipline,
+            sourceDatabase: resolved?.sourceDatabase ?? 'open-doi',
+            oaPdfUrl: resolved?.oaPdfUrl,
+            metadataSeed: resolved ?? undefined,
+        });
+    }
+
+    console.log(`\nFound ${targets.length} open-access candidate(s):\n`);
+    for (const [idx, t] of targets.entries()) {
+        const m = t.metadataSeed;
+        const title = m?.title ?? t.url;
+        const year = m?.year ?? 'n.d.';
+        const src = t.sourceDatabase ?? 'open';
+        const oaTag = t.oaPdfUrl ? '[Direct OA PDF]' : '[OA Landing Page]';
+        console.log(
+            `${idx + 1}. (${year}) ${title}\n` +
+                `   Source: ${src} | Publisher: ${m?.publisher ?? 'N/A'} | ${oaTag}\n` +
+                `   URL: ${t.oaPdfUrl ?? t.url}`,
+        );
+    }
+
+    if (targets.length === 0) {
+        console.log('No open-access papers matched your query. Try broader terms or "--sources all".');
+        return;
+    }
+
+    if (values['dry-run']) {
+        const { planned } = await runPaperCrawl(config, repo, {
+            targets,
+            limit: targets.length,
+            dryRun: true,
+        });
+        if (intervalMinutes > 0) {
+            const est = estimatePacedSchedule(planned.length, intervalMinutes, jitterEnabled);
+            console.log(
+                `\n[dry-run] Pace: 1 paper every ${intervalMinutes} min${jitterEnabled ? ' (±15% jitter)' : ''} | Estimated time: ${est.formattedRange}`,
+            );
+        }
+        console.log(`\n[dry-run] Planned ${planned.length} open-access download(s) (AUTH_MODE=open-access-only):`);
+        for (const item of planned) {
+            const skip = item.skipReason ? ` [SKIP: ${item.skipReason}]` : '';
+            console.log(`- ${item.paperId} | adapter=${item.adapterId} | tier=${item.tier}${skip}`);
+        }
+        return;
+    }
+
+    // Save discovered metadata records to local catalog immediately
+    for (const p of discoveredPapers) {
+        repo.upsertMetadata(p);
+    }
+    if (discoveredPapers.length > 0) {
+        console.log(`\nSaved ${discoveredPapers.length} open-access record(s) to ${config.catalogPath}`);
+    }
+
+    if (values['discover-only']) {
+        console.log('Discover-only mode: skipped downloading PDF/HTML files.');
+        return;
+    }
+
+    const startedMs = Date.now();
+    if (intervalMinutes > 0) {
+        const est = estimatePacedSchedule(targets.length, intervalMinutes, jitterEnabled);
+        console.log(
+            `\nDownloading ${targets.length} open-access paper(s) paced at 1 paper every ${intervalMinutes} min (est. ${est.formattedRange})...`,
+        );
+
+        const controller = new AbortController();
+        const onSigInt = () => {
+            console.log('\nReceived Ctrl+C — stopping gracefully after current paper...');
+            controller.abort();
+        };
+        process.once('SIGINT', onSigInt);
+
+        const totals = {
+            processed: 0,
+            pdfsDownloaded: 0,
+            htmlSaved: 0,
+            paywalled: 0,
+            errors: 0,
+        };
+
+        try {
+            for (const [idx, target] of targets.entries()) {
+                if (controller.signal.aborted) break;
+                const label = target.metadataSeed?.title ?? target.url;
+                console.log(`\n[${idx + 1}/${targets.length}] Fetching: ${label}`);
+                const { stats } = await runPaperCrawl(config, repo, {
+                    targets: [target],
+                    limit: 1,
+                });
+                totals.processed += stats.processed;
+                totals.pdfsDownloaded += stats.pdfsDownloaded;
+                totals.htmlSaved += stats.htmlSaved;
+                totals.paywalled += stats.paywalled;
+                totals.errors += stats.errors;
+
+                if (idx < targets.length - 1 && !controller.signal.aborted) {
+                    const waitMs = computePacedDelayMs(intervalMinutes, { jitter: jitterEnabled });
+                    console.log(`Waiting ${formatDuration(waitMs)} before next open-access paper...`);
+                    const ok = await interruptibleSleep(waitMs, controller.signal);
+                    if (!ok) break;
+                }
+            }
+        } finally {
+            process.off('SIGINT', onSigInt);
+        }
+
+        console.log(
+            `\nOpen-access paced download finished in ${formatDuration(Date.now() - startedMs)}:`,
+            totals,
+        );
+        return;
+    }
+
+    console.log(`\nDownloading up to ${targets.length} open-access paper(s) (AUTH_MODE=open-access-only)...`);
+    const { stats } = await runPaperCrawl(config, repo, {
+        targets,
+        limit: targets.length,
+    });
+    console.log(
+        `\nOpen-access download finished in ${formatDuration(Date.now() - startedMs)}:`,
+        stats,
+    );
+}
+
+async function handleDownload(rawArgs: string[]): Promise<void> {
+    const args = stripLeadingDashDash(rawArgs);
+    const baseConfig = loadConfig();
+    const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: {
+            publishers: { type: 'string', short: 'p' },
+            discipline: { type: 'string', short: 'd', default: 'humanities' },
+            query: { type: 'string', short: 'q' },
+            keywords: { type: 'string', short: 'k' },
+            sort: { type: 'string', default: 'relevance' },
+            interval: { type: 'string', short: 'i', default: '1' },
+            'no-jitter': { type: 'boolean', default: false },
+            'auth-mode': { type: 'string' },
+            'year-from': { type: 'string' },
+            'year-to': { type: 'string' },
+            'oa-only': { type: 'boolean', default: false },
+            limit: { type: 'string', short: 'l', default: '5' },
+            headed: { type: 'boolean', default: false },
+            'dry-run': { type: 'boolean', default: false },
+            'list-publishers': { type: 'boolean', default: false },
+        },
+        strict: true,
+    });
+
+    if (values['list-publishers']) {
+        console.log('\nBuilt-in Publisher Presets (for --publishers):\n');
+        const seen = new Set<string>();
+        for (const [alias, preset] of Object.entries(PUBLISHER_PRESETS)) {
+            const key = preset.openalexIds.join(',');
+            const note = seen.has(key) ? ' (alias)' : '';
+            seen.add(key);
+            console.log(
+                `- ${alias.padEnd(16)} -> ${preset.label}${note} [${preset.openalexIds.join(', ')}]`,
+            );
+        }
+        console.log('\nYou can also pass any custom publisher name (resolved dynamically via OpenAlex / Crossref).');
+        return;
+    }
+
+    const keywords = [
+        ...(values.query ? [values.query.trim()] : []),
+        ...splitCsv(values.keywords),
+        ...positionals.map((s) => s.trim()),
+    ].filter(Boolean);
+
+    if (keywords.length === 0) {
+        throw new Error(
+            'Missing keywords/query. Provide --query "<terms>" and/or --keywords "k1,k2" (or run with --list-publishers).',
+        );
+    }
+
+    const disciplines = splitCsv(values.discipline).map((d) => DisciplineSchema.parse(d.toLowerCase()));
+    const publishers = splitCsv(values.publishers);
+    const sort = SearchSortSchema.parse((values.sort ?? 'relevance').toLowerCase());
+    const intervalMinutes = parseIntervalMinutes(values.interval, 1);
+    const limit = Math.max(1, Number.parseInt(values.limit ?? '5', 10));
+    const authMode = values['auth-mode']
+        ? AuthModeSchema.parse(values['auth-mode'])
+        : baseConfig.authMode;
+
+    const config = {
+        ...baseConfig,
+        authMode,
+        headless: values.headed ? false : baseConfig.headless,
+    };
+
+    const repo = new PaperRepository({
+        dataDir: config.dataDir,
+        papersDir: config.papersDir,
+        catalogPath: config.catalogPath,
+    });
+
+    const controller = new AbortController();
+    const onSigInt = () => {
+        console.log('\nReceived Ctrl+C — stopping gracefully after current step...');
+        controller.abort();
+    };
+    process.once('SIGINT', onSigInt);
+
+    try {
+        const report = await runPacedDownload(config, repo, {
+            publishers,
+            disciplines: disciplines.length > 0 ? disciplines : ['humanities'],
+            keywords,
+            sort,
+            yearFrom: values['year-from'] ? Number.parseInt(values['year-from'], 10) : undefined,
+            yearTo: values['year-to'] ? Number.parseInt(values['year-to'], 10) : undefined,
+            openAccessOnly: values['oa-only'],
+            enrichUnpaywall: true,
+            limit,
+            intervalMinutes,
+            jitter: !values['no-jitter'],
+            dryRun: values['dry-run'],
+            signal: controller.signal,
+        });
+
+        if (values['dry-run']) {
+            console.log(
+                `\n[dry-run] Found ${report.discoveredCount} candidate(s) ` +
+                    `(${report.skippedAlreadyDownloaded} already downloaded, ${report.queuedCount} queued to download):`,
+            );
+            console.log(
+                `[dry-run] Pace: 1 paper every ${report.intervalMinutes} min` +
+                    `${report.jitterEnabled ? ' (±15% jitter)' : ' (fixed)'} | ` +
+                    `Estimated total process time: ${report.scheduleEstimate.formattedRange} | AUTH_MODE=${config.authMode}\n`,
+            );
+            for (const [idx, item] of report.planned.entries()) {
+                const p = item.paper;
+                const oaTag = p.oaPdfUrl ? '[OA PDF]' : '[Institutional/Paywalled]';
+                const citeTag =
+                    p.citationCount !== undefined ? ` | Cited by: ${p.citationCount}` : '';
+                console.log(
+                    `${idx + 1}. (${p.year ?? 'n.d.'}) ${p.title}\n` +
+                        `   ID: ${p.id} | Publisher: ${p.publisher ?? 'N/A'} | Discipline: ${p.discipline ?? 'humanities'}${citeTag} | ${oaTag}\n` +
+                        `   Adapter: ${item.plan?.adapterId ?? 'generic'} | Tier: ${item.plan?.tier ?? 'tier3_playwright'}\n` +
+                        `   Outbound: ${item.plan?.outboundUrl ?? p.canonicalUrl}`,
+                );
+            }
+            return;
+        }
+
+        console.log('\n=== Paced Download Timing & Summary ===');
+        console.log(`Started             : ${report.startedAt}`);
+        console.log(`Finished            : ${report.finishedAt}`);
+        console.log(`Total process time  : ${formatDuration(report.totalDurationMs)}`);
+        console.log(`Active download time: ${formatDuration(report.activeDownloadMs)}`);
+        console.log(`Total anti-bot wait : ${formatDuration(report.totalWaitMs)}`);
+        console.log(`Avg fetch / paper   : ${formatDuration(report.avgPerPaperMs)}`);
+        console.log(
+            `Interval setting    : ${report.intervalMinutes} min/paper${report.jitterEnabled ? ' (±15% jitter)' : ''}`,
+        );
+        console.log(
+            `Results             : discovered=${report.discoveredCount} | skipped_existing=${report.skippedAlreadyDownloaded} | processed=${report.processed} | pdfs=${report.pdfsDownloaded} | html=${report.htmlSaved} | paywalled=${report.paywalled} | errors=${report.errors}`,
+        );
+
+        if (report.perPaperTimings.length > 0) {
+            console.log('\nPer-Paper Timing Breakdown:');
+            for (const t of report.perPaperTimings) {
+                const waitStr = t.waitBeforeNextMs > 0 ? ` + waited ${formatDuration(t.waitBeforeNextMs)}` : '';
+                console.log(
+                    `  ${t.index}. [${t.status}] ${t.paperId} (${t.publisher ?? 'N/A'}) — fetch ${formatDuration(t.durationMs)}${waitStr}`,
+                );
+            }
+        }
+
+        if (report.authExpired) {
+            console.error(
+                '\nSession expired mid-run. Run "pnpm run auth:login" and re-run the command (already downloaded PDFs are skipped automatically).',
+            );
+            process.exitCode = 2;
+        }
+    } finally {
+        process.off('SIGINT', onSigInt);
+    }
+}
+
+async function handleDiscover(rawArgs: string[]): Promise<void> {
+    const args = stripLeadingDashDash(rawArgs);
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
     const config = loadConfig();
     const { values } = parseArgs({
         args,
         options: {
             query: { type: 'string', short: 'q' },
             discipline: { type: 'string', short: 'd', default: 'humanities' },
+<<<<<<< HEAD
+=======
+            publishers: { type: 'string', short: 'p' },
+            sort: { type: 'string', default: 'relevance' },
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
             'year-from': { type: 'string' },
             'year-to': { type: 'string' },
             'oa-only': { type: 'boolean', default: false },
@@ -110,24 +627,44 @@ async function handleDiscover(args: string[]): Promise<void> {
         console.log(`Fetching OpenAlex citations for ${values['cited-by']} (limit=${limit})...`);
         papers = await fetchOpenAlexCitedBy(values['cited-by'], limit, {
             contactEmail: config.contactEmail,
+            apiKey: config.openalexApiKey,
         });
     } else {
         if (!values.query) {
             throw new Error('Missing required option: --query "<search terms>" (or --cited-by <id>)');
         }
+<<<<<<< HEAD
+=======
+        const disciplines = splitCsv(values.discipline).map((d) =>
+            DisciplineSchema.parse(d.toLowerCase()),
+        );
+        const publishers = splitCsv(values.publishers);
+        const sort = SearchSortSchema.parse((values.sort ?? 'relevance').toLowerCase());
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
         const searchQuery = SearchQuerySchema.parse({
             discipline: DisciplineSchema.parse(values.discipline),
             terms: [values.query],
+            sort,
             yearFrom: values['year-from'] ? Number.parseInt(values['year-from'], 10) : undefined,
             yearTo: values['year-to'] ? Number.parseInt(values['year-to'], 10) : undefined,
             openAccessOnly: values['oa-only'],
             maxResults: limit,
         });
 
+<<<<<<< HEAD
         console.log(
             `Searching OpenAlex [${searchQuery.discipline}]: ${searchQuery.terms.join(' ')} (limit=${searchQuery.maxResults})...`,
+=======
+        const pubTag = publishers.length > 0 ? ` | publishers=${publishers.join(',')}` : '';
+        const sortTag = sort === 'citations' ? ' | sort=citations' : '';
+        console.log(
+            `Searching OpenAlex [${disciplines.join(',')}${pubTag}${sortTag}]: ${searchQuery.terms.join(' ')} (limit=${searchQuery.maxResults})...`,
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
         );
-        papers = await searchOpenAlex(searchQuery, { contactEmail: config.contactEmail });
+        papers = await searchOpenAlex(searchQuery, {
+            contactEmail: config.contactEmail,
+            apiKey: config.openalexApiKey,
+        });
     }
 
     if (values['enrich-unpaywall']) {
@@ -147,8 +684,13 @@ async function handleDiscover(args: string[]): Promise<void> {
     console.log(`\nFound ${papers.length} papers:\n`);
     for (const [idx, p] of papers.entries()) {
         const oaTag = p.oaPdfUrl ? '[OA PDF]' : '[Paywalled/No OA PDF]';
+        const citeTag = p.citationCount !== undefined ? ` | Cited by: ${p.citationCount}` : '';
         console.log(
+<<<<<<< HEAD
             `${idx + 1}. (${p.year ?? 'n.d.'}) ${p.title}\n   ID: ${p.id} | Venue: ${p.venue ?? 'N/A'} | ${oaTag}\n   URL: ${p.canonicalUrl}`,
+=======
+            `${idx + 1}. (${p.year ?? 'n.d.'}) ${p.title}\n   ID: ${p.id} | Publisher: ${p.publisher ?? 'N/A'} | Venue: ${p.venue ?? 'N/A'}${citeTag} | ${oaTag}\n   URL: ${p.canonicalUrl}`,
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
         );
     }
 
@@ -434,6 +976,15 @@ async function main(): Promise<void> {
     }
 
     switch (command) {
+<<<<<<< HEAD
+=======
+        case 'open':
+            await handleOpen(rest);
+            break;
+        case 'download':
+            await handleDownload(rest);
+            break;
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
         case 'discover':
             await handleDiscover(rest);
             break;

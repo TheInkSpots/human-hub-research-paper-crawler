@@ -1,6 +1,6 @@
 # human-hub-research-paper
 
-A modular TypeScript CLI tool for **discovering, crawling, paced-downloading, searching, and extracting academic research papers (PDF & HTML full-text)** across multiple humanities, archaeology, history, and philosophy databases—with built-in **CUHK Easy Access (EZproxy) + 2FA** institutional session support and Zotero-ready exports.
+A modular TypeScript CLI tool for **discovering, crawling, paced-downloading, searching, and extracting academic research papers (PDF & HTML full-text)** across **free open-access research databases (no university login required)** as well as **university-subscribed databases via CUHK Easy Access (EZproxy) + 2FA**, with offline full-text search and Zotero-ready exports.
 
 Built with **Node.js (ESM)**, **TypeScript**, **Crawlee v4**, **Playwright**, **Cheerio**, **Zod v4**, and **unpdf**.
 
@@ -8,8 +8,22 @@ Built with **Node.js (ESM)**, **TypeScript**, **Crawlee v4**, **Playwright**, **
 
 ---
 
-## Quick Start (3 Steps)
+## Quick Start
 
+### Option A — No University Account Required (Free Open-Access Databases)
+```bash
+# 1. Install dependencies & Chromium
+pnpm install && npx playwright install chromium && cp .env.example .env
+
+# 2. See all supported free open-access research databases
+pnpm start open --list-sources
+
+# 3. Search & download legal open-access PDFs right away (zero login required!)
+pnpm start open --query "Aristotle phronesis" --discipline philosophy --limit 5
+pnpm start open --query "Late Bronze Age" --discipline archaeology --sources zenodo,doaj,joad,ads --limit 5
+```
+
+### Option B — With CUHK University Account (Paywalled Publishers + Open Access)
 ```bash
 # 1. Install dependencies & Chromium
 pnpm install && pnpm exec playwright install chromium && cp .env.example .env
@@ -27,6 +41,7 @@ pnpm start search --query "aristotle phronesis" --subject philosophy
 
 ## Features
 
+- **Free Open-Access Databases — No University Login Needed (`open`):** Search and download legal free PDFs across **OpenAlex OA**, **DOAJ**, **Zenodo**, **CORE**, **Unpaywall**, **PhilPapers / PhilArchive**, **PhilSci-Archive**, **Ergo**, **Philosophers' Imprint**, **Open Library of Humanities (OLH)**, **Journal of Open Humanities Data (JOHD)**, **Research Data Journal for the Humanities & Social Sciences (RDJHSS)**, **Journal of Open Archaeology Data (JOAD)**, **ADS Library (Archaeology Data Service)**, and **ScienceOpen**—plus direct OA `--dois` (Zenodo, DataCite, Crossref, and Unpaywall) and `--urls` (e.g., JSTOR Open/Free Content).
 - **API-First Discovery (`discover`):** Search papers by keyword, discipline, publisher, and year via **OpenAlex** (`concepts.id` + `publisher_lineage`), resolve canonical DOIs via **Crossref**, and find legal free PDFs via **Unpaywall** before touching paywalled sites.
 - **Paced Anti-Bot Downloads (`download`):** Filter by **specific publishers**, **disciplines**, and **keywords**, then download one paper every **1, 5, or 10 minutes** (with ±15% human-like random jitter) while printing live ETAs, per-paper fetch times, total wait time, and graceful `Ctrl+C` summaries.
 - **Safe University Login (`auth:login` / `auth:check`):** Interactive headed Chromium login saves your post-2FA CUHK cookies locally (`auth/cuhk-state.json`, `chmod 600`)—no passwords are ever stored in code or `.env`.
@@ -41,17 +56,21 @@ pnpm start search --query "aristotle phronesis" --subject philosophy
 ## How It Works
 
 ```text
-  [1. Discover]  OpenAlex API (keywords + discipline concepts + publisher_lineage)
-        │        + Unpaywall API (finds legal free OA PDFs first)
+  [1. Discover]  Open-Access Mode (`open`): DOAJ + Zenodo + CORE + Batched OpenAlex OA / PhilPapers / OLH / JOAD / ADS + DataCite + Unpaywall
+                 Institutional Mode (`discover`/`download`): OpenAlex (publisher_lineage + concepts) + Unpaywall
+        │
         ▼
-  [2. Auth]      auth/cuhk-state.json (cookies saved from your headed Chromium CUHK 2FA login)
-        │        Rewrites paywalled URLs -> https://easyaccess1.lib.cuhk.edu.hk/login?qurl=<encoded>
+  [2. Auth]      Open-Access Mode: AUTH_MODE=open-access-only (no university cookies or proxy needed!)
+                 CUHK Mode: auth/cuhk-state.json -> rewrites paywalled URLs via https://easyaccess1.lib.cuhk.edu.hk/login?qurl=<encoded>
+        │
         ▼
   [3. Route]     AdapterRegistry unwraps hyphenated EZproxy hosts -> picks publisher adapter
-        │        (cambridge | oxford | muse | jstor | brill-degruyter | sciencedirect | proquest | yale | pdcnet | generic)
+                 (cambridge | oxford | muse | jstor | brill-degruyter | sciencedirect | proquest | yale | pdcnet | generic)
+        │
         ▼
-  [4. Acquire]   Tier 1: Direct OA HTTP fetch (fast, no browser)
-        │        Tier 3: Crawlee PlaywrightCrawler + 3-strategy PDF download + %PDF- magic check
+  [4. Acquire]   Tier 1: Direct OA HTTP fetch (fast, no browser; skips unreachable/dead hosts cleanly)
+                 Tier 3: Crawlee PlaywrightCrawler + 3-strategy PDF download + %PDF- magic check
+        │
         ▼
   [5. Store]     data/catalog.jsonl + data/papers/<year>/<slug>/{metadata.json, paper.pdf, fulltext.txt, fulltext.md}
         │
@@ -63,9 +82,9 @@ pnpm start search --query "aristotle phronesis" --subject philosophy
 
 ## Responsible Use Notice
 
-University library licenses prohibit bulk/systematic harvesting of entire journals or databases. Always:
+This tool only acquires papers through **legal Open Access repositories/APIs** or **your own authorized university library subscription** (piracy/shadow-library bypasses are intentionally not supported). Always:
 - Keep `--limit` small (`3–10`) for targeted personal research and literature reviews.
-- Use `--interval 5` or `--interval 10` with `pnpm start download` for stricter paywalled publishers.
+- Use `--interval 5` or `--interval 10` with `pnpm start download` (or `pnpm start open --interval 1`) for polite pacing.
 - Use `--dry-run` before running a new crawl or paced download to verify target URLs, adapters, proxy routing, and estimated time.
 - Never commit `.env`, `auth/`, `storage/`, or `data/` (already gitignored).
 
@@ -99,11 +118,17 @@ CUHK_PROXY_PREFIX=https://easyaccess1.lib.cuhk.edu.hk/login?qurl=
 # CUHK institutional account ID for ProQuest (e.g., Philosopher's Index)
 PROQUEST_ACCOUNT_ID=10371
 
-# Saved Playwright session cookies (created by `pnpm run auth:login`)
+# Saved Playwright session cookies (created by `pnpm run auth:login`; NOT needed for `pnpm start open`)
 AUTH_STATE_PATH=./auth/cuhk-state.json
 
-# Polite contact email for OpenAlex / Crossref / Unpaywall APIs
-CONTACT_EMAIL=your-email@link.cuhk.edu.hk
+# Polite contact email for OpenAlex / Crossref / Unpaywall / DOAJ / Zenodo APIs
+CONTACT_EMAIL=your-email@example.edu
+
+# Optional free OpenAlex API key (https://openalex.org/rest-api) to avoid anonymous 429/503 search throttling
+OPENALEX_API_KEY=
+
+# Optional free API key for CORE (https://core.ac.uk/services/api)
+CORE_API_KEY=
 
 # Safety defaults
 DEFAULT_LIMIT=10
@@ -114,7 +139,67 @@ HEADLESS=true
 
 ---
 
-## 2. Authenticate with CUHK Login & 2FA
+## 2. Free Open-Access Databases (No University Account Required)
+
+Anyone **without a CUHK account** can discover and download legal open-access PDFs immediately with `pnpm start open`. This command always runs in `open-access-only` mode (never uses CUHK cookies or EZproxy), queries native open APIs (**DOAJ**, **Zenodo**, **CORE**) alongside **batched** OpenAlex open-access sources (to minimize rate limits), deduplicates overlapping DOIs, enriches missing links with **Unpaywall**, prioritizes entries with verified direct OA PDFs, and saves everything into the same local searchable `data/` library.
+
+### Supported Free Open-Access Databases (`--sources` / `-s`)
+
+| Source ID | Database / Repository | Discipline Focus | Access Method |
+| --- | --- | --- | --- |
+| `openalex-oa` | **OpenAlex Open Access** | All | OpenAlex `is_oa:true` + discipline concepts (optional free `OPENALEX_API_KEY`) |
+| `doaj` | **Directory of Open Access Journals (DOAJ)** | All | Native DOAJ JSON API (keyless) |
+| `zenodo` | **Zenodo (CERN / OpenAIRE)** | All | Native Zenodo REST API (keyless, direct PDFs) |
+| `core` | **CORE Open Access Aggregator** | All | Native CORE v3 API (optional free `CORE_API_KEY`) |
+| `philpapers` (alias `philarchive`) | **PhilPapers / PhilArchive** | Philosophy | Batched OpenAlex source (`S4306402130`) |
+| `philsci` | **PhilSci-Archive (U. of Pittsburgh)** | Philosophy | Batched OpenAlex source (`S4306401282`) |
+| `ergo` | **Ergo: An Open Access Journal of Philosophy** | Philosophy | Batched OpenAlex source (`S2738534934`) |
+| `phimp` | **Philosophers' Imprint** | Philosophy | Batched OpenAlex source (`S988140095`) |
+| `olh` | **Open Library of Humanities (OLH)** | Humanities | Batched OpenAlex source (`S4210212096`) |
+| `johd` | **Journal of Open Humanities Data** | Humanities | Batched OpenAlex source (`S4210240912`) |
+| `rdjhss` | **Research Data Journal for the Humanities & Social Sciences** | Humanities | Batched OpenAlex source (`S4210183794`) |
+| `joad` | **Journal of Open Archaeology Data** | Archaeology | Batched OpenAlex source (`S4306401263`) |
+| `ads` | **ADS Library — Archaeology Data Service** | Archaeology | Batched OpenAlex source (`S7407050729`) |
+| `scienceopen` | **ScienceOpen** | All | Batched OpenAlex sources (`S2736351211`, `S2764464541`) |
+
+### Copy-Pasteable Examples (Zero Login)
+
+```bash
+# List all supported free open-access databases and discipline defaults
+pnpm start open --list-sources
+
+# Philosophy: searches OpenAlex OA, DOAJ, Zenodo, PhilPapers, PhilSci, Ergo, Philosophers' Imprint
+pnpm start open --query "Aristotle phronesis" --discipline philosophy --limit 5
+
+# Preview first without downloading (--dry-run)
+pnpm start open --query "Aristotle phronesis" --discipline philosophy --sources doaj,zenodo,philpapers,ergo --limit 5 --dry-run
+
+# Archaeology: targets Zenodo, DOAJ, Journal of Open Archaeology Data (JOAD), and ADS Library
+pnpm start open --query "Neolithic pottery Anatolia" --discipline archaeology --sources zenodo,doaj,joad,ads --limit 5
+
+# History & Humanities: targets Open Library of Humanities, JOHD, RDJHSS, DOAJ, Zenodo
+pnpm start open --query "early modern trade" --discipline history --sources olh,johd,rdjhss,doaj,zenodo --limit 5
+
+# Query ALL open databases at once with polite 1-minute pacing between downloads
+pnpm start open --query "virtue ethics" --sources all --limit 5 --interval 1
+
+# Download legal free versions of specific DOIs (resolves Zenodo, DataCite, Crossref & Unpaywall automatically)
+pnpm start open --dois "10.3998/ergo.7956,10.5281/zenodo.22640920"
+
+# Or download directly from open-access URLs (e.g., JSTOR Open/Free Content, Zenodo, OLH)
+pnpm start open --urls "https://www.jstor.org/stable/<open-access-id>,https://zenodo.org/records/<record-id>"
+
+# Metadata discovery only (save to data/catalog.jsonl without downloading PDFs yet)
+pnpm start open --query "Stoicism ethics" --discipline philosophy --discover-only --limit 10
+```
+
+> **Optional Free API Keys:**
+> - **OpenAlex (`OPENALEX_API_KEY`):** All curated OpenAlex sources (`philpapers`, `philsci`, `ergo`, `phimp`, `olh`, `johd`, `rdjhss`, `joad`, `ads`, `scienceopen`) are automatically batched into a single request with retry-with-backoff. If OpenAlex's anonymous search cluster is under load (`HTTP 429`/`503`), get a free API key at [openalex.org/rest-api](https://openalex.org/rest-api) and set `OPENALEX_API_KEY=<your-key>` in `.env`.
+> - **CORE (`CORE_API_KEY`):** If you include `--sources core`, register for a free personal key at [core.ac.uk/services/api](https://core.ac.uk/services/api) and set `CORE_API_KEY=<your-key>` in `.env`. Without it, CORE may return `HTTP 429` while all other open sources continue working normally.
+
+---
+
+## 3. Authenticate with CUHK Login & 2FA (Optional — For Paywalled Databases)
 
 Before crawling paywalled university databases, bootstrap your CUHK session once:
 
@@ -147,7 +232,7 @@ CUHK Auth Check: {
 
 ---
 
-## 3. Paced Anti-Bot Downloads & Discovery
+## 4. Paced Anti-Bot Downloads & Discovery (Publisher + Discipline + Keywords)
 
 ### A. Paced Download by Publisher, Discipline & Keywords (`1` / `5` / `10` min per paper)
 Use `pnpm start download` to discover papers from **specific publishers**, **disciplines**, and **keywords**, then download them one-by-one at **1, 5, or 10 minutes per paper** (±15% human-like jitter) to avoid bot detection—with upfront ETA, live progress, and a full process timing report:
@@ -192,6 +277,16 @@ pnpm start download \
   --interval 10 \
   --limit 4 \
   --auth-mode ezproxy
+
+# No CUHK account? Add --oa-only --auth-mode open-access-only to pace legal OA downloads by publisher
+pnpm start download \
+  --publishers cambridge,springer \
+  --discipline history \
+  --keywords "Late Bronze Age" \
+  --oa-only \
+  --auth-mode open-access-only \
+  --interval 1 \
+  --limit 3
 ```
 
 #### Built-In Publisher Presets (`--publishers` / `-p`)
@@ -255,7 +350,7 @@ Add `--dry-run` to preview results without saving or downloading.
 
 ---
 
-## 4. Scrape CUHK LibGuides Database Lists
+## 5. Scrape CUHK LibGuides Database Lists
 
 Extract a structured JSON catalog (`data/cuhk-libguides-databases.json`) of all subscribed databases—including their unwrapped canonical URLs—from CUHK subject guides:
 
@@ -271,7 +366,7 @@ This parses databases such as **Brill's Medieval Reference Library**, **eHRAF Ar
 
 ---
 
-## 5. Publisher Examples: Getting PDFs & Full-Text HTML
+## 6. Publisher Examples: Getting PDFs & Full-Text HTML
 
 Always preview routing first with `--dry-run`, or pass `--headed` when testing a new database so you can watch Chromium navigate in real time.
 
@@ -358,7 +453,7 @@ pnpm start crawl \
   --urls "https://www.cambridge.org/core/journals/antiquity/article/<slug>,https://academic.oup.com/past/article/<slug>,https://muse.jhu.edu/article/<id>,https://www.jstor.org/stable/<id>"
 ```
 
-> **Note on JSTOR:** The `jstor` adapter enforces a conservative `15s` per-request delay, automatically clicks `"Accept and proceed"` on JSTOR's terms modal, and flags scanned backfile PDFs with `needsOcr: true`.
+> **Note on JSTOR:** The `jstor` adapter enforces a conservative `15s` per-request delay, automatically clicks `"Accept and proceed"` on JSTOR's terms modal, and flags scanned backfile PDFs with `needsOcr: true`. For JSTOR Open/Free Content without a university login, use `pnpm start open --urls "https://www.jstor.org/stable/<id>"`.
 
 ### F. Historical Primary-Source Databases (CUHK Western History Guide)
 Databases from [`https://libguides.lib.cuhk.edu.hk/west_his_civil`](https://libguides.lib.cuhk.edu.hk/west_his_civil) are handled automatically through CUHK Easy Access by the universal `generic` adapter (Highwire `citation_*`, Dublin Core, JSON-LD, and `.pdf` link detection):
@@ -407,7 +502,7 @@ pnpm start crawl --from-catalog --auth-mode ezproxy --limit 5
 
 ---
 
-## 6. Searching Downloaded Papers, Extracting Text & Zotero Export
+## 7. Searching Downloaded Papers, Extracting Text & Zotero Export
 
 ### Search Downloaded Papers by Keywords & Subjects
 `pnpm start search` searches your local downloaded library offline across metadata (`title`, `keywords`, `abstract`, `authors`, `venue`, `discipline`) **and** extracted full-text files (`fulltext.txt` from PDFs and `fulltext.md` from HTML):
@@ -471,10 +566,11 @@ Then in **Zotero**: `File → Import…` → select `data/exports/library.csl.js
 
 ---
 
-## 7. CLI Command Reference
+## 8. CLI Command Reference
 
 | Command | Purpose | Key Options |
 | --- | --- | --- |
+| `pnpm start open` | Search & download legal PDFs from **free open-access databases (no university login)** | `--query`/`-q`, `--keywords`/`-k`, `--sources`/`-s`, `--discipline`/`-d`, `--urls`, `--dois`, `--year-from`, `--year-to`, `--limit`/`-l`, `--interval`/`-i`, `--no-jitter`, `--discover-only`, `--headed`, `--dry-run`, `--list-sources` |
 | `pnpm start download` | Paced anti-bot download by publisher, discipline & keywords with timing report | `--publishers`/`-p`, `--discipline`/`-d`, `--query`/`-q`, `--keywords`/`-k`, `--interval`/`-i` (`1`, `5`, `10`), `--no-jitter`, `--auth-mode`, `--year-from`, `--year-to`, `--oa-only`, `--limit`, `--headed`, `--dry-run`, `--list-publishers` |
 | `pnpm start discover` | Search OpenAlex + Unpaywall & download OA PDFs | `--query`, `--discipline`, `--publishers`, `--year-from`, `--year-to`, `--oa-only`, `--enrich-unpaywall`, `--download-oa`, `--cited-by`, `--limit`, `--dry-run` |
 | `pnpm start crawl` | Acquire metadata, HTML & PDFs across publishers | `--urls`, `--dois`, `--from-catalog`, `--auth-mode`, `--limit`, `--resume`, `--headed`, `--dry-run` |
@@ -490,15 +586,15 @@ Then in **Zotero**: `File → Import…` → select `data/exports/library.csl.js
 
 ---
 
-## 8. Project Structure & Extending with New Adapters
+## 9. Project Structure & Extending with New Adapters
 
 ```text
 src/
-├── main.ts                     # CLI entrypoint (download, discover, crawl, search, libguides, auth, extract, export, adapters)
+├── main.ts                     # CLI entrypoint (open, download, discover, crawl, search, libguides, auth, extract, export, adapters)
 ├── config.ts                   # Environment (.env) loader
 ├── schemas.ts                  # Zod v4 schemas + DOI / paperId normalization
 ├── auth/                       # CUHK Easy Access URL rewriter, cookie bootstrap, session/CAPTCHA guards
-├── discovery/                  # OpenAlex (publisher + discipline filters), Crossref, Unpaywall clients
+├── discovery/                  # Open-access multi-database client (DOAJ, Zenodo, CORE, DataCite, Batched OpenAlex OA / PhilPapers / OLH / JOAD / ADS / ScienceOpen), OpenAlex, Crossref, Unpaywall
 ├── adapters/                   # SiteAdapter registry + Cambridge, Oxford, MUSE, JSTOR, Brill/De Gruyter, ScienceDirect, ProQuest, Yale eHRAF, PDCNet, LibGuides, Generic fallback
 ├── crawler/                    # Crawlee orchestrator, router, paced-downloader, rate-limiter, 3-strategy PDF downloader, page-utils
 ├── extractors/                 # HTML-to-Markdown article extractor & local PDF text/OCR detector (unpdf)
@@ -521,10 +617,14 @@ To add specialized selectors for another database (e.g., Gale ECCO/NCCO or EBSCO
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom | Cause & Fix |
 | --- | --- |
+| `Warning: [...] OpenAlex ... returned HTTP 429 / 503` | OpenAlex throttles anonymous search bursts when its cluster is busy. Wait ~60s or register for a free key at [openalex.org/rest-api](https://openalex.org/rest-api) and add `OPENALEX_API_KEY=...` to `.env`. DOAJ and Zenodo continue working automatically. |
+| `Warning: [core] CORE API returned HTTP 429` | CORE throttles unauthenticated API traffic. Register for a free key at [core.ac.uk/services/api](https://core.ac.uk/services/api) and add `CORE_API_KEY=...` to `.env` (other open databases continue working normally). |
+| `[Tier 1] Unreachable OA host (...) — skipping browser fallback` | A third-party open journal host dropped the TCP connection or is geo-blocked/offline. The tool skips it cleanly instead of hanging in Chromium, while all other papers finish downloading. |
+| `Warning: TT: undefined function: 32` | Harmless `pdfjs-dist`/`unpdf` TrueType font notice during local text extraction; your downloaded PDF and extracted text are unaffected. |
 | `auth:check` returns `status: 'auth_expired'` | Your CUHK EZproxy session timed out (typically after a few hours). Run `pnpm run auth:login`, then resume with `--resume` (or re-run `pnpm start download`). |
 | `auth:check` returns `status: 'proxy_bounced'` | Check `.env` and ensure `CUHK_PROXY_PREFIX=https://easyaccess1.lib.cuhk.edu.hk/login?qurl=` (`?qurl=`, not `?url=` with encoded targets). |
 | `Blocked on ... (captcha_challenge)` | The publisher (e.g., `pdcnet.org`) served a Cloudflare/bot check to headless Chromium. Re-run with `--headed`, or open that publisher's tab during `pnpm run auth:login --publishers pdcnet`. |

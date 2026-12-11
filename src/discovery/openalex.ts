@@ -7,6 +7,7 @@ import {
     type PaperMetadata,
     type SearchQuery,
 } from '../schemas.js';
+import { searchCrossref } from './crossref.js';
 
 const OpenAlexAuthorSchema = z.object({
     author: z
@@ -173,21 +174,149 @@ export function mapOpenAlexWorkToMetadata(
 
 export interface OpenAlexClientOptions {
     contactEmail?: string;
+    apiKey?: string;
     fetchImpl?: typeof fetch;
+    retryDelayMs?: number;
+    /** Automatically fall back to Crossref Works API if OpenAlex returns HTTP 429/503 (default: true). */
+    fallbackToCrossref?: boolean;
+    onNotice?: (message: string) => void;
+}
+
+<<<<<<< HEAD
+/**
+ * Searches OpenAlex Works API using structured SearchQuery parameters.
+=======
+export interface ResolvedPublishers {
+    openalexIds: string[];
+    fallbackPatterns: string[];
+}
+
+function delay(ms: number): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchOpenAlexWithRetry(
+    url: URL,
+    options: OpenAlexClientOptions,
+    maxRetries = 2,
+): Promise<Response> {
+    const fetchFn = options.fetchImpl ?? fetch;
+    const baseDelay = options.retryDelayMs ?? 1_000;
+    const headers = {
+        Accept: 'application/json',
+        'User-Agent': `human-hub-research-paper/1.0 (mailto:${options.contactEmail ?? 'researcher@example.edu'})`,
+    };
+
+    let res = await fetchFn(url, { headers });
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        if (res.status !== 502 && res.status !== 503 && res.status !== 504) {
+            return res;
+        }
+        await delay(baseDelay * attempt);
+        res = await fetchFn(url, { headers });
+    }
+    return res;
 }
 
 /**
- * Searches OpenAlex Works API using structured SearchQuery parameters.
+ * Resolves publisher names, aliases (e.g. `cambridge`, `springer`, `brill`), or OpenAlex IDs (`P...`)
+ * into OpenAlex publisher IDs for server-side filtering. Unknown publisher names are looked up
+ * dynamically via the OpenAlex `/publishers` API with local string-matching fallback.
+ */
+export async function resolveOpenAlexPublishers(
+    publishers: string[],
+    options: OpenAlexClientOptions = {},
+): Promise<ResolvedPublishers> {
+    const fetchFn = options.fetchImpl ?? fetch;
+    const ids = new Set<string>();
+    const fallbackPatterns = new Set<string>();
+
+    for (const raw of publishers) {
+        const cleaned = raw.trim();
+        if (!cleaned) continue;
+        const key = cleaned.toLowerCase();
+
+        // Direct OpenAlex Publisher ID (e.g. P4310311721)
+        if (/^p\d+$/i.test(cleaned)) {
+            ids.add(cleaned.toUpperCase());
+            continue;
+        }
+
+        const preset = PUBLISHER_PRESETS[key];
+        if (preset) {
+            for (const id of preset.openalexIds) ids.add(id);
+            continue;
+        }
+
+        // Dynamic lookup via OpenAlex /publishers API
+        let resolvedViaApi = false;
+        try {
+            const url = new URL('https://api.openalex.org/publishers');
+            url.searchParams.set('search', cleaned);
+            url.searchParams.set('per-page', '2');
+            if (options.contactEmail) {
+                url.searchParams.set('mailto', options.contactEmail);
+            }
+            if (options.apiKey) {
+                url.searchParams.set('api_key', options.apiKey);
+            }
+            const res = await fetchFn(url, {
+                headers: {
+                    Accept: 'application/json',
+                    'User-Agent': `human-hub-research-paper/1.0 (mailto:${options.contactEmail ?? 'researcher@example.edu'})`,
+                },
+            });
+            if (res.ok) {
+                const json = (await res.json()) as {
+                    results?: Array<{ id?: string }>;
+                };
+                const topId = json.results?.[0]?.id?.split('/').pop();
+                if (topId && /^P\d+$/i.test(topId)) {
+                    ids.add(topId.toUpperCase());
+                    resolvedViaApi = true;
+                }
+            }
+        } catch {
+            // Fall back to local substring matching
+        }
+
+        if (!resolvedViaApi) {
+            fallbackPatterns.add(key);
+        }
+    }
+
+    return {
+        openalexIds: Array.from(ids),
+        fallbackPatterns: Array.from(fallbackPatterns),
+    };
+}
+
+/**
+ * Searches OpenAlex Works API using structured SearchQuery parameters, including
+ * optional discipline concept filtering, publisher lineage filtering, and citation re-ranking.
+ * Automatically falls back to the Crossref Works API if OpenAlex throttles anonymous search (HTTP 429/503).
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
  */
 export async function searchOpenAlex(
     query: SearchQuery,
     options: OpenAlexClientOptions = {},
 ): Promise<PaperMetadata[]> {
-    const fetchFn = options.fetchImpl ?? fetch;
     const url = new URL('https://api.openalex.org/works');
 
     url.searchParams.set('search', query.terms.join(' '));
+<<<<<<< HEAD
     url.searchParams.set('per-page', String(Math.min(query.maxResults, 100)));
+=======
+    const perPage =
+        query.sort === 'citations'
+            ? Math.min(Math.max(query.maxResults * 3, 40), 100)
+            : Math.min(
+                  query.maxResults * (query.publishers && query.publishers.length > 0 ? 2 : 1),
+                  100,
+              );
+    url.searchParams.set('per-page', String(perPage));
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
     url.searchParams.set('sort', 'relevance_score:desc');
 
     const filters: string[] = [];
@@ -206,15 +335,31 @@ export async function searchOpenAlex(
     if (options.contactEmail) {
         url.searchParams.set('mailto', options.contactEmail);
     }
+    if (options.apiKey) {
+        url.searchParams.set('api_key', options.apiKey);
+    }
 
-    const res = await fetchFn(url, {
-        headers: {
-            Accept: 'application/json',
-            'User-Agent': `human-hub-research-paper/1.0 (mailto:${options.contactEmail ?? 'researcher@example.edu'})`,
-        },
-    });
+    const res = await fetchOpenAlexWithRetry(url, options);
 
     if (!res.ok) {
+        const canFallback =
+            options.fallbackToCrossref !== false &&
+            (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504);
+
+        if (canFallback) {
+            const notice = options.onNotice ?? ((msg: string) => console.warn(msg));
+            notice(
+                `[OpenAlex -> Crossref fallback] OpenAlex returned HTTP ${res.status} (${res.statusText || 'throttled'}). Switching to Crossref Works API...` +
+                    (options.apiKey
+                        ? ''
+                        : ' (Tip: set OPENALEX_API_KEY in .env for dedicated OpenAlex quota.)'),
+            );
+            return searchCrossref(query, {
+                contactEmail: options.contactEmail,
+                fetchImpl: options.fetchImpl,
+            });
+        }
+
         throw new Error(`OpenAlex search failed (${res.status} ${res.statusText}): ${url.toString()}`);
     }
 
@@ -227,10 +372,20 @@ export async function searchOpenAlex(
         if (mapped) {
             papers.push(mapped);
         }
+<<<<<<< HEAD
         if (papers.length >= query.maxResults) break;
+=======
+
+        papers.push(mapped);
+        if (query.sort !== 'citations' && papers.length >= query.maxResults) break;
+>>>>>>> 3ecc517 (feat: add open databases; openalex throttle 429 to crossref api)
     }
 
-    return papers;
+    if (query.sort === 'citations') {
+        papers.sort((a, b) => (b.citationCount ?? 0) - (a.citationCount ?? 0));
+    }
+
+    return papers.slice(0, query.maxResults);
 }
 
 /**
@@ -241,7 +396,6 @@ export async function fetchOpenAlexCitedBy(
     maxResults = 10,
     options: OpenAlexClientOptions = {},
 ): Promise<PaperMetadata[]> {
-    const fetchFn = options.fetchImpl ?? fetch;
     const shortId = openalexWorkId.replace(/^https?:\/\/openalex\.org\//i, '');
     const url = new URL('https://api.openalex.org/works');
     url.searchParams.set('filter', `cites:${shortId}`);
@@ -250,13 +404,11 @@ export async function fetchOpenAlexCitedBy(
     if (options.contactEmail) {
         url.searchParams.set('mailto', options.contactEmail);
     }
+    if (options.apiKey) {
+        url.searchParams.set('api_key', options.apiKey);
+    }
 
-    const res = await fetchFn(url, {
-        headers: {
-            Accept: 'application/json',
-            'User-Agent': `human-hub-research-paper/1.0 (mailto:${options.contactEmail ?? 'researcher@example.edu'})`,
-        },
-    });
+    const res = await fetchOpenAlexWithRetry(url, options);
     if (!res.ok) {
         throw new Error(`OpenAlex citation lookup failed (${res.status}): ${shortId}`);
     }
