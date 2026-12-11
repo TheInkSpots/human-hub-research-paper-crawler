@@ -9,6 +9,10 @@
     "start:prod": "node dist/main.js",
     "auth:login": "tsx src/main.ts auth login",
     "auth:check": "tsx src/main.ts auth check",
+    "dev:api": "WEB_PORT=3001 tsx watch src/server/index.ts",
+    "dev:web": "concurrently -n api,web -c blue,green \"WEB_PORT=3001 tsx watch src/server/index.ts\" \"pnpm --dir web dev\"",
+    "build:web": "pnpm --dir web build",
+    "start:web": "node dist/server/index.js",
     "test": "tsx --test tests/**/*.test.ts"
   },
   "keywords": [
@@ -30,14 +34,19 @@
   "packageManager": "pnpm@12.28.0",
   "type": "module",
   "dependencies": {
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/static": "^11.0.0",
     "cheerio": "^1.2.0",
     "crawlee": "^4.0.0",
+    "fastify": "^5.12.8",
     "playwright": "^1.65.2",
     "unpdf": "^3.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "concurrently": "^10.1.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
