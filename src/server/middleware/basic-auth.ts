@@ -17,6 +17,8 @@ export interface BasicAuthOptions {
     maxFailedAttempts?: number;
     /** Brute-force tracking window in milliseconds (default: 15 minutes). */
     windowMs?: number;
+    /** Exact paths exempted from Basic Auth (e.g. Docker / Cloudflare liveness probe). */
+    publicPaths?: string[];
 }
 
 interface FailureRecord {
@@ -32,6 +34,7 @@ export function createBasicAuthHook(options: BasicAuthOptions) {
     const realm = options.realm ?? 'Human Hub Research Library';
     const maxFailed = options.maxFailedAttempts ?? 10;
     const windowMs = options.windowMs ?? 15 * 60_000;
+    const publicPaths = new Set(options.publicPaths ?? ['/api/health']);
     const failures = new Map<string, FailureRecord>();
 
     function recordFailure(ip: string, now: number): number {
@@ -48,6 +51,11 @@ export function createBasicAuthHook(options: BasicAuthOptions) {
         request: FastifyRequest,
         reply: FastifyReply,
     ): Promise<void> {
+        const pathname = request.url.split('?')[0] ?? request.url;
+        if (publicPaths.has(pathname)) {
+            return;
+        }
+
         const now = Date.now();
         const ip = request.ip || 'unknown';
         const failRec = failures.get(ip);

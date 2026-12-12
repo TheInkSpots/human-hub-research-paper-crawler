@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
     Check,
+    Contrast,
     Copy,
     Download,
     ExternalLink,
@@ -38,6 +39,7 @@ export function PdfReaderModal({ paper, onClose }: PdfReaderModalProps) {
 
     const [activeTab, setActiveTab] = useState<ReaderTab>(defaultTab);
     const [copied, setCopied] = useState(false);
+    const [invertPdf, setInvertPdf] = useState(false);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -89,7 +91,7 @@ export function PdfReaderModal({ paper, onClose }: PdfReaderModalProps) {
             aria-modal="true"
         >
             {/* Top Reader Bar */}
-            <div className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-[#1F2937] px-4 text-white">
+            <div className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-[#1F2937] px-4 text-white dark:bg-[#131314]">
                 <div className="min-w-0 flex-1">
                     <h2 className="truncate text-[14px] font-medium text-white">
                         {paper.metadata.title}
@@ -126,6 +128,21 @@ export function PdfReaderModal({ paper, onClose }: PdfReaderModalProps) {
 
                 {/* Utility Actions */}
                 <div className="flex shrink-0 items-center gap-1.5">
+                    {activeTab === 'pdf' && paper.availability.hasPdf && (
+                        <button
+                            type="button"
+                            onClick={() => setInvertPdf((v) => !v)}
+                            title="Toggle night-reading PDF color inversion"
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
+                                invertPdf
+                                    ? 'bg-[#8AB4F8] text-[#131314]'
+                                    : 'bg-white/10 text-white/85 hover:bg-white/20'
+                            }`}
+                        >
+                            <Contrast className="h-3.5 w-3.5" />
+                            Invert PDF
+                        </button>
+                    )}
                     {paper.availability.hasPdf && (
                         <>
                             <a
@@ -158,24 +175,26 @@ export function PdfReaderModal({ paper, onClose }: PdfReaderModalProps) {
             </div>
 
             {/* Reader Content Body */}
-            <div className="min-h-0 flex-1 overflow-hidden bg-[#F8FAFC]">
+            <div className="min-h-0 flex-1 overflow-hidden bg-[#F8FAFC] dark:bg-[#131314]">
                 {activeTab === 'pdf' && paper.availability.hasPdf && (
                     <iframe
                         src={getPdfUrl(paper.id, false)}
                         title={paper.metadata.title}
-                        className="h-full w-full border-0 bg-[#525659]"
+                        className={`h-full w-full border-0 bg-[#525659] transition ${
+                            invertPdf ? 'invert hue-rotate-180' : ''
+                        }`}
                     />
                 )}
 
                 {activeTab === 'text' && (
-                    <div className="mx-auto h-full max-w-4xl overflow-y-auto bg-white p-8 shadow-xs">
+                    <div className="mx-auto h-full max-w-4xl overflow-y-auto bg-white p-8 shadow-xs dark:bg-[#1E1F20]">
                         {textQuery.isLoading ? (
-                            <div className="flex items-center justify-center py-20 text-[#5F6368]">
+                            <div className="flex items-center justify-center py-20 text-[#5F6368] dark:text-[#9AA0A6]">
                                 <Loader2 className="mr-2 h-5 w-5 animate-spin" />
                                 Loading extracted text...
                             </div>
                         ) : textQuery.error ? (
-                            <p className="text-[13px] text-[#C5221F]">
+                            <p className="text-[13px] text-[#C5221F] dark:text-[#F28B82]">
                                 {(textQuery.error as Error).message}
                             </p>
                         ) : (
@@ -184,17 +203,17 @@ export function PdfReaderModal({ paper, onClose }: PdfReaderModalProps) {
                                     <button
                                         type="button"
                                         onClick={() => copyContent(textQuery.data ?? '')}
-                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#DADCE0] px-3 py-1.5 text-[12px] font-medium text-[#374151] hover:bg-[#F3F4F6]"
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#DADCE0] px-3 py-1.5 text-[12px] font-medium text-[#374151] hover:bg-[#F3F4F6] dark:border-[#333639] dark:text-[#E3E3E3] dark:hover:bg-[#282A2C]"
                                     >
                                         {copied ? (
-                                            <Check className="h-3.5 w-3.5 text-[#137333]" />
+                                            <Check className="h-3.5 w-3.5 text-[#137333] dark:text-[#81C995]" />
                                         ) : (
                                             <Copy className="h-3.5 w-3.5" />
                                         )}
                                         {copied ? 'Copied' : 'Copy Text'}
                                     </button>
                                 </div>
-                                <pre className="font-serif text-[14px] leading-relaxed whitespace-pre-wrap text-[#1F2937]">
+                                <pre className="font-serif text-[14px] leading-relaxed whitespace-pre-wrap text-[#1F2937] dark:text-[#E3E3E3]">
                                     {textQuery.data}
                                 </pre>
                             </>
@@ -203,18 +222,18 @@ export function PdfReaderModal({ paper, onClose }: PdfReaderModalProps) {
                 )}
 
                 {activeTab === 'markdown' && (
-                    <div className="mx-auto h-full max-w-4xl overflow-y-auto bg-white p-8 shadow-xs">
+                    <div className="mx-auto h-full max-w-4xl overflow-y-auto bg-white p-8 shadow-xs dark:bg-[#1E1F20]">
                         {markdownQuery.isLoading ? (
-                            <div className="flex items-center justify-center py-20 text-[#5F6368]">
+                            <div className="flex items-center justify-center py-20 text-[#5F6368] dark:text-[#9AA0A6]">
                                 <Loader2 className="mr-2 h-5 w-5 animate-spin" />
                                 Loading Markdown full text...
                             </div>
                         ) : markdownQuery.error ? (
-                            <p className="text-[13px] text-[#C5221F]">
+                            <p className="text-[13px] text-[#C5221F] dark:text-[#F28B82]">
                                 {(markdownQuery.error as Error).message}
                             </p>
                         ) : (
-                            <pre className="font-serif text-[14px] leading-relaxed whitespace-pre-wrap text-[#1F2937]">
+                            <pre className="font-serif text-[14px] leading-relaxed whitespace-pre-wrap text-[#1F2937] dark:text-[#E3E3E3]">
                                 {markdownQuery.data}
                             </pre>
                         )}
@@ -223,16 +242,16 @@ export function PdfReaderModal({ paper, onClose }: PdfReaderModalProps) {
 
                 {activeTab === 'bibtex' && (
                     <div className="mx-auto h-full max-w-3xl overflow-y-auto p-8">
-                        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-xs">
+                        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-xs dark:border-[#333639] dark:bg-[#1E1F20]">
                             <div className="mb-3 flex items-center justify-between">
-                                <h3 className="text-[13.5px] font-semibold text-[#1F2937]">
+                                <h3 className="text-[13.5px] font-semibold text-[#1F2937] dark:text-[#E3E3E3]">
                                     BibTeX Citation
                                 </h3>
                                 <button
                                     type="button"
                                     onClick={() => copyContent(detailQuery.data?.bibtex ?? '')}
                                     disabled={!detailQuery.data?.bibtex}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1A73E8] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#1557B0] disabled:opacity-50"
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1A73E8] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#1557B0] disabled:opacity-50 dark:bg-[#8AB4F8] dark:text-[#131314] dark:hover:bg-[#A8C7FA]"
                                 >
                                     {copied ? (
                                         <Check className="h-3.5 w-3.5" />
@@ -243,11 +262,11 @@ export function PdfReaderModal({ paper, onClose }: PdfReaderModalProps) {
                                 </button>
                             </div>
                             {detailQuery.isLoading ? (
-                                <div className="py-10 text-center text-[13px] text-[#5F6368]">
+                                <div className="py-10 text-center text-[13px] text-[#5F6368] dark:text-[#9AA0A6]">
                                     Generating citation...
                                 </div>
                             ) : (
-                                <pre className="overflow-x-auto rounded-xl bg-[#F8FAFC] p-4 font-mono text-[12.5px] leading-relaxed text-[#1F2937]">
+                                <pre className="overflow-x-auto rounded-xl bg-[#F8FAFC] p-4 font-mono text-[12.5px] leading-relaxed text-[#1F2937] dark:bg-[#131314] dark:text-[#E3E3E3]">
                                     {detailQuery.data?.bibtex}
                                 </pre>
                             )}

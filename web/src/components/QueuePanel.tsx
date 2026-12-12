@@ -61,9 +61,11 @@ export function QueuePageView({
     if (jobs.length === 0) {
         return (
             <div className="flex flex-col items-center justify-center py-24 text-center">
-                <Clock className="mb-3 h-10 w-10 text-[#CBD5E1]" />
-                <p className="text-[14px] font-medium text-[#374151]">No download jobs yet</p>
-                <p className="mt-1 max-w-sm text-[12.5px] text-[#6B7280]">
+                <Clock className="mb-3 h-10 w-10 text-[#CBD5E1] dark:text-[#3C4043]" />
+                <p className="text-[14px] font-medium text-[#374151] dark:text-[#E3E3E3]">
+                    No download jobs yet
+                </p>
+                <p className="mt-1 max-w-sm text-[12.5px] text-[#6B7280] dark:text-[#9AA0A6]">
                     Search online papers or click <strong>Import DOI / URL</strong> in the sidebar
                     to queue downloads with automatic Open-Access / CUHK routing.
                 </p>
@@ -106,38 +108,38 @@ function JobCard({
             : 0;
 
     return (
-        <div className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xs">
+        <div className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xs dark:border-[#333639] dark:bg-[#1E1F20]">
             {/* Job Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] bg-[#FAFBFC] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] bg-[#FAFBFC] px-4 py-3 dark:border-[#282A2C] dark:bg-[#131314]/60">
                 <div className="flex flex-wrap items-center gap-2.5">
                     <JobStatusBadge status={job.status} />
-                    <span className="font-mono text-[12px] font-medium text-[#374151]">
+                    <span className="font-mono text-[12px] font-medium text-[#374151] dark:text-[#E3E3E3]">
                         {job.id}
                     </span>
-                    <span className="text-[12px] text-[#6B7280]">
+                    <span className="text-[12px] text-[#6B7280] dark:text-[#9AA0A6]">
                         · {job.summary.completed}/{job.summary.total} done ({job.summary.pdfsDownloaded}{' '}
                         PDF
                         {job.summary.htmlSaved > 0 ? `, ${job.summary.htmlSaved} HTML` : ''}
                         {job.summary.errors > 0 ? `, ${job.summary.errors} errors` : ''})
                     </span>
-                    <span className="rounded-md bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] text-[#4B5563]">
+                    <span className="rounded-md bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] text-[#4B5563] dark:bg-[#282A2C] dark:text-[#C4C7C5]">
                         {job.authPreference}
                     </span>
                     {job.intervalMinutes > 0 && (
-                        <span className="rounded-md bg-[#FEF7E0] px-1.5 py-0.5 text-[11px] text-[#B06000]">
+                        <span className="rounded-md bg-[#FEF7E0] px-1.5 py-0.5 text-[11px] text-[#B06000] dark:bg-[#3F2E00] dark:text-[#FDD663]">
                             {job.intervalMinutes}m pacing
                         </span>
                     )}
                 </div>
 
                 <div className="flex items-center gap-2">
-                    <span className="text-[11.5px] text-[#6B7280]">
+                    <span className="text-[11.5px] text-[#6B7280] dark:text-[#9AA0A6]">
                         {new Date(job.createdAt).toLocaleTimeString()}
                     </span>
                     <button
                         type="button"
                         onClick={() => setShowLogs((v) => !v)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#4B5563] hover:bg-[#F3F4F6]"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] dark:border-[#333639] dark:bg-[#282A2C] dark:text-[#E3E3E3] dark:hover:bg-[#333639]"
                     >
                         <Terminal className="h-3 w-3" />
                         Logs ({job.logs.length})
@@ -146,7 +148,7 @@ function JobCard({
                         <button
                             type="button"
                             onClick={onCancel}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#F5C2C7] bg-[#FCE8E6] px-2.5 py-1 text-[11.5px] font-medium text-[#C5221F] hover:bg-[#FAD2CF]"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#F5C2C7] bg-[#FCE8E6] px-2.5 py-1 text-[11.5px] font-medium text-[#C5221F] hover:bg-[#FAD2CF] dark:border-[#5C1A1B] dark:bg-[#3C1414] dark:text-[#F28B82]"
                         >
                             <Square className="h-3 w-3" />
                             Cancel
@@ -156,14 +158,14 @@ function JobCard({
             </div>
 
             {/* Progress bar */}
-            <div className="h-1 w-full bg-[#F1F5F9]">
+            <div className="h-1 w-full bg-[#F1F5F9] dark:bg-[#282A2C]">
                 <div
                     className={`h-full transition-all duration-300 ${
                         job.status === 'auth_expired' || job.status === 'failed'
                             ? 'bg-[#C5221F]'
                             : job.status === 'completed'
                               ? 'bg-[#137333]'
-                              : 'bg-[#1A73E8]'
+                              : 'bg-[#1A73E8] dark:bg-[#8AB4F8]'
                     }`}
                     style={{ width: `${pct}%` }}
                 />
@@ -171,7 +173,7 @@ function JobCard({
 
             {/* Pacing wait banner */}
             {job.status === 'pacing_wait' && countdown && (
-                <div className="flex items-center gap-2 border-b border-[#FDE68A] bg-[#FFFBEB] px-4 py-2 text-[12px] text-[#92400E]">
+                <div className="flex items-center gap-2 border-b border-[#FDE68A] bg-[#FFFBEB] px-4 py-2 text-[12px] text-[#92400E] dark:border-[#5C4400] dark:bg-[#332600] dark:text-[#FDD663]">
                     <Clock className="h-3.5 w-3.5 shrink-0" />
                     <span>
                         Anti-bot pacing pause active — next paper starts in{' '}
@@ -182,7 +184,7 @@ function JobCard({
 
             {/* Auth expired banner */}
             {job.status === 'auth_expired' && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F5C2C7] bg-[#FCE8E6] px-4 py-2.5 text-[12px] text-[#991B1B]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F5C2C7] bg-[#FCE8E6] px-4 py-2.5 text-[12px] text-[#991B1B] dark:border-[#5C1A1B] dark:bg-[#3C1414] dark:text-[#F28B82]">
                     <div className="flex items-center gap-2">
                         <AlertTriangle className="h-4 w-4 shrink-0" />
                         <span>
@@ -193,7 +195,7 @@ function JobCard({
                     <button
                         type="button"
                         onClick={onRefreshAuth}
-                        className="rounded-full bg-white px-3 py-1 text-[11.5px] font-medium text-[#991B1B] shadow-2xs hover:bg-[#FEF2F2]"
+                        className="rounded-full bg-white px-3 py-1 text-[11.5px] font-medium text-[#991B1B] shadow-2xs hover:bg-[#FEF2F2] dark:bg-[#1E1F20] dark:text-[#F28B82]"
                     >
                         Refresh CUHK Session
                     </button>
@@ -201,22 +203,28 @@ function JobCard({
             )}
 
             {/* Paper items */}
-            <div className="divide-y divide-[#F1F5F9]">
+            <div className="divide-y divide-[#F1F5F9] dark:divide-[#282A2C]">
                 {job.items.map((item) => (
                     <div
                         key={`${job.id}-${item.index}`}
                         className="flex items-center justify-between gap-3 px-4 py-2.5 text-[12.5px]"
                     >
                         <div className="min-w-0 flex-1">
-                            <div className="truncate font-medium text-[#1F2937]">{item.title}</div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#6B7280]">
+                            <div className="truncate font-medium text-[#1F2937] dark:text-[#E3E3E3]">
+                                {item.title}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#6B7280] dark:text-[#9AA0A6]">
                                 {item.publisher && <span>{item.publisher}</span>}
                                 {item.doi && <span className="font-mono">{item.doi}</span>}
                                 {item.authModeUsed && (
-                                    <span className="text-[#4B5563]">via {item.authModeUsed}</span>
+                                    <span className="text-[#4B5563] dark:text-[#C4C7C5]">
+                                        via {item.authModeUsed}
+                                    </span>
                                 )}
                                 {item.message && (
-                                    <span className="text-[#5F6368]">· {item.message}</span>
+                                    <span className="text-[#5F6368] dark:text-[#9AA0A6]">
+                                        · {item.message}
+                                    </span>
                                 )}
                             </div>
                         </div>
@@ -229,7 +237,7 @@ function JobCard({
                                 <button
                                     type="button"
                                     onClick={() => onOpenLocalById(item.paperId)}
-                                    className="inline-flex items-center gap-1 rounded-full bg-[#E8F0FE] px-2.5 py-1 text-[11.5px] font-medium text-[#1557B0] hover:bg-[#D2E3FC]"
+                                    className="inline-flex items-center gap-1 rounded-full bg-[#E8F0FE] px-2.5 py-1 text-[11.5px] font-medium text-[#1557B0] hover:bg-[#D2E3FC] dark:bg-[#1A355E] dark:text-[#8AB4F8]"
                                 >
                                     <BookOpen className="h-3 w-3" />
                                     Open
@@ -242,7 +250,7 @@ function JobCard({
 
             {/* Collapsible Logs */}
             {showLogs && (
-                <div className="max-h-48 overflow-y-auto border-t border-[#E5E7EB] bg-[#111827] p-3 font-mono text-[11px] leading-relaxed text-[#E5E7EB]">
+                <div className="max-h-48 overflow-y-auto border-t border-[#E5E7EB] bg-[#111827] p-3 font-mono text-[11px] leading-relaxed text-[#E5E7EB] dark:border-[#333639]">
                     {job.logs.length === 0 ? (
                         <div className="text-[#9CA3AF]">No log lines yet.</div>
                     ) : (
@@ -277,7 +285,6 @@ export function FloatingQueueToast({
 
     if (!featured) return null;
     if (activeJobs.length === 0 && featured.id === dismissedId) return null;
-    // Only auto-show floating box for active jobs or very recent non-dismissed jobs (< 30s)
     if (
         activeJobs.length === 0 &&
         featured.finishedAt &&
@@ -289,8 +296,8 @@ export function FloatingQueueToast({
     const activeItem = featured.items[featured.currentIndex];
 
     return (
-        <div className="fixed right-5 bottom-5 z-40 w-80 overflow-hidden rounded-2xl border border-[#DADCE0] bg-white shadow-xl">
-            <div className="flex items-center justify-between bg-[#1F2937] px-3.5 py-2.5 text-[12.5px] font-medium text-white">
+        <div className="fixed right-5 bottom-5 z-40 w-80 overflow-hidden rounded-2xl border border-[#DADCE0] bg-white shadow-xl dark:border-[#333639] dark:bg-[#1E1F20]">
+            <div className="flex items-center justify-between bg-[#1F2937] px-3.5 py-2.5 text-[12.5px] font-medium text-white dark:bg-[#131314]">
                 <button
                     type="button"
                     onClick={onOpenQueuePage}
@@ -336,16 +343,17 @@ export function FloatingQueueToast({
             {!collapsed && (
                 <div className="space-y-2 p-3 text-[12px]">
                     {activeItem && (
-                        <div className="truncate font-medium text-[#1F2937]">
+                        <div className="truncate font-medium text-[#1F2937] dark:text-[#E3E3E3]">
                             {activeItem.title}
                         </div>
                     )}
                     {featured.status === 'pacing_wait' && countdown ? (
-                        <div className="text-[11.5px] text-[#B06000]">
-                            Anti-bot pause: next paper in <strong className="font-mono">{countdown}</strong>
+                        <div className="text-[11.5px] text-[#B06000] dark:text-[#FDD663]">
+                            Anti-bot pause: next paper in{' '}
+                            <strong className="font-mono">{countdown}</strong>
                         </div>
                     ) : (
-                        <div className="text-[11.5px] text-[#5F6368]">
+                        <div className="text-[11.5px] text-[#5F6368] dark:text-[#9AA0A6]">
                             {featured.summary.pdfsDownloaded} PDFs saved · {featured.summary.errors}{' '}
                             errors
                         </div>
@@ -354,7 +362,7 @@ export function FloatingQueueToast({
                         <button
                             type="button"
                             onClick={onOpenQueuePage}
-                            className="text-[11.5px] font-medium text-[#1A73E8] hover:underline"
+                            className="text-[11.5px] font-medium text-[#1A73E8] hover:underline dark:text-[#8AB4F8]"
                         >
                             View Queue
                         </button>
@@ -362,7 +370,7 @@ export function FloatingQueueToast({
                             <button
                                 type="button"
                                 onClick={() => onCancelJob(featured.id)}
-                                className="text-[11.5px] font-medium text-[#C5221F] hover:underline"
+                                className="text-[11.5px] font-medium text-[#C5221F] hover:underline dark:text-[#F28B82]"
                             >
                                 Cancel
                             </button>

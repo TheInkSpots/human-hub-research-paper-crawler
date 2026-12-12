@@ -1,18 +1,33 @@
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AppConfig } from '../../config.js';
-import { extractPdfTextFromFile } from '../../extractors/pdf-text.js';
-import type { CatalogEntry, Discipline } from '../../schemas.js';
-import { formatBibtex, formatCslJson } from '../../storage/exporters.js';
-import { PaperRepository } from '../../storage/repository.js';
+import { extractPdfTextFromBuffer, extractPdfTextFromFile } from '../../extractors/pdf-text.js';
 import {
-    searchLocalLibrary,
-    summarizeLibrarySubjects,
-    type LocalSearchHit,
-    type LocalSearchOptions,
-    type SearchSnippet,
-} from '../../storage/search.js';
+    buildPaperId,
+    normalizeDoi,
+    PaperMetadataSchema,
+    slugifyTitle,
+    type Author,
+    type CatalogEntry,
+    type Discipline,
+    type PaperMetadata,
+} from '../../schemas.js';
+import { SqliteMetadataStore } from '../../storage/db/sqlite-store.js';
+import type {
+    DbPaperRow,
+    DbQueryParams,
+    DbSnippet,
+    DuplicateArtifactHit,
+    PatchPaperInput,
+} from '../../storage/db/types.js';
+import { formatBibtex, formatCslJson } from '../../storage/exporters.js';
+import { LocalObjectStorage } from '../../storage/object-store/local-store.js';
+import { R2ObjectStorage, type R2StorageConfig } from '../../storage/object-store/r2-store.js';
+import type { ObjectStorage } from '../../storage/object-store/types.js';
+import { PaperRepository } from '../../storage/repository.js';
+import type { LocalSearchOptions } from '../../storage/search.js';
 
 export interface PaperFileAvailability {
     hasPdf: boolean;
@@ -33,10 +48,11 @@ export interface LibraryPaperDTO {
     artifacts: CatalogEntry['artifacts'];
     availability: PaperFileAvailability;
     localStatus: 'downloaded_pdf' | 'downloaded_html' | 'metadata_only';
+    isUserUploaded?: boolean;
     score?: number;
     matchedFields?: string[];
     matchedTerms?: string[];
-    snippets?: SearchSnippet[];
+    snippets?: DbSnippet[];
 }
 
 export interface LibraryPaperDetailDTO extends LibraryPaperDTO {
@@ -45,12 +61,18 @@ export interface LibraryPaperDetailDTO extends LibraryPaperDTO {
 }
 
 export interface LibraryListParams {
+    query?: string;
     discipline?: string;
+    disciplines?: string[];
     publisher?: string;
+    publishers?: string[];
+    author?: string;
+    keywords?: string[];
     yearFrom?: number;
     yearTo?: number;
     format?: 'pdf' | 'html';
     downloadedOnly?: boolean;
+    uploadedOnly?: boolean;
     sort?: 'recent' | 'year_desc' | 'year_asc' | 'citations_desc' | 'title_asc';
     page?: number;
     pageSize?: number;
@@ -69,13 +91,45 @@ export interface LibrarySummaryDTO {
     topKeywords: Array<{ keyword: string; count: number }>;
 }
 
+export interface SaveUploadPaperInput {
+    pdfBuffer: Buffer;
+    title: string;
+    authors: Author[];
+    year?: number;
+    discipline: Discipline;
+    publisher?: string;
+    venue?: string;
+    volume?: string;
+    issue?: string;
+    pages?: string;
+    doi?: string;
+    canonicalUrl?: string;
+    abstract?: string;
+    keywords: string[];
+    overwriteDuplicate?: boolean;
+}
+
+export interface LibraryServiceOptions {
+    sqliteDbPath?: string;
+    storageObjectDriver?: 'local' | 'r2';
+    r2Config?: R2StorageConfig;
+    objectStorage?: ObjectStorage;
+    dbStore?: SqliteMetadataStore;
+}
+
 export class LibraryService extends EventEmitter {
     public readonly repository: PaperRepository;
+    public readonly db: SqliteMetadataStore;
+    public readonly objectStorage: ObjectStorage;
     private readonly config: AppConfig;
     private watcher: FSWatcher | null = null;
     private reloadTimer: NodeJS.Timeout | null = null;
 
-    constructor(config: AppConfig, repository?: PaperRepository) {
+    constructor(
+        config: AppConfig,
+        repository?: PaperRepository,
+        options?: LibraryServiceOptions,
+    ) {
         super();
         this.config = config;
         this.repository =
@@ -85,10 +139,35 @@ export class LibraryService extends EventEmitter {
                 papersDir: config.papersDir,
                 catalogPath: config.catalogPath,
             });
+
+        const dbPath = options?.sqliteDbPath ?? join(config.dataDir, 'library.db');
+        this.db = options?.dbStore ?? new SqliteMetadataStore(dbPath);
+
+        if (options?.objectStorage) {
+            this.objectStorage = options.objectStorage;
+        } else if (options?.storageObjectDriver === 'r2' && options.r2Config) {
+            this.objectStorage = new R2ObjectStorage(options.r2Config);
+        } else {
+            this.objectStorage = new LocalObjectStorage(config.papersDir);
+        }
+
+        // Hydrate & sync SQLite + FTS5 automatically from existing catalog.jsonl
+        this.syncFromCatalog({ pruneMissing: false });
     }
 
     /**
-     * Watches `data/catalog.jsonl` (or `dataDir`) so CLI runs automatically sync into the web UI.
+     * Synchronizes any catalog.jsonl entries (e.g. from CLI runs) into SQLite + FTS5.
+     */
+    public syncFromCatalog(opts?: { pruneMissing?: boolean }): number {
+        const entries = this.repository.listEntries();
+        return this.db.syncCatalogEntries(entries, {
+            dataDir: this.config.dataDir,
+            pruneMissing: opts?.pruneMissing ?? false,
+        });
+    }
+
+    /**
+     * Watches `data/catalog.jsonl` so external CLI runs automatically sync into SQLite & the Web UI.
      */
     public startWatching(): void {
         if (this.watcher) return;
@@ -98,6 +177,7 @@ export class LibraryService extends EventEmitter {
                     if (this.reloadTimer) clearTimeout(this.reloadTimer);
                     this.reloadTimer = setTimeout(() => {
                         this.repository.reloadCatalog();
+                        this.syncFromCatalog({ pruneMissing: false });
                         this.emit('updated');
                     }, 300);
                 }
@@ -119,20 +199,24 @@ export class LibraryService extends EventEmitter {
             this.watcher.close();
             this.watcher = null;
         }
+        this.db.close();
     }
 
     public notifyUpdated(): void {
+        this.repository.reloadCatalog();
+        this.syncFromCatalog({ pruneMissing: false });
         this.emit('updated');
     }
 
     /**
-     * Safely resolves an artifact file path strictly inside `dataDir` / `papersDir` (zero path traversal).
+     * Safely resolves a local artifact file path strictly inside `papersDir` (zero path traversal).
      */
     public resolveArtifactFile(
         paperId: string,
         kind: 'pdf' | 'html' | 'text' | 'markdown',
     ): { absPath: string; entry: CatalogEntry; sha256?: string } | null {
-        const entry = this.repository.getEntry(paperId);
+        const dbRow = this.db.getPaperById(paperId);
+        const entry = dbRow?.entry ?? this.repository.getEntry(paperId);
         if (!entry) return null;
 
         const paperDir = this.repository.getPaperDir(entry.metadata);
@@ -174,18 +258,60 @@ export class LibraryService extends EventEmitter {
         return { absPath: resolved, entry, sha256 };
     }
 
+    /**
+     * Resolves an artifact key for ObjectStorage streaming (works for both Local FS and Cloudflare R2).
+     */
+    public resolveArtifactObjectKey(
+        paperId: string,
+        kind: 'pdf' | 'html' | 'text' | 'markdown',
+    ): { key: string; entry: CatalogEntry; sha256?: string } | null {
+        if (this.objectStorage.backend === 'local') {
+            const local = this.resolveArtifactFile(paperId, kind);
+            if (!local) return null;
+            return {
+                key: relative(resolve(this.config.papersDir), local.absPath),
+                entry: local.entry,
+                sha256: local.sha256,
+            };
+        }
+
+        const dbRow = this.db.getPaperById(paperId);
+        const entry = dbRow?.entry ?? this.repository.getEntry(paperId);
+        if (!entry) return null;
+        const pdfArtifact = entry.artifacts.find((a) => a.format === 'pdf');
+        const htmlArtifact = entry.artifacts.find((a) => a.format === 'html');
+
+        if (kind === 'pdf' && pdfArtifact?.filePath) {
+            return { key: pdfArtifact.filePath, entry, sha256: pdfArtifact.sha256 };
+        }
+        if (kind === 'html' && htmlArtifact?.filePath) {
+            return { key: htmlArtifact.filePath, entry, sha256: htmlArtifact.sha256 };
+        }
+        if (kind === 'text' && pdfArtifact?.extractedTextPath) {
+            return { key: pdfArtifact.extractedTextPath, entry };
+        }
+        if (kind === 'markdown' && htmlArtifact?.markdownPath) {
+            return { key: htmlArtifact.markdownPath, entry };
+        }
+        return null;
+    }
+
     private resolveRelativeSafe(filePath: string): string {
         return isAbsolute(filePath) ? filePath : resolve(this.config.dataDir, filePath);
     }
 
-    public toPaperDTO(entry: CatalogEntry, hit?: LocalSearchHit): LibraryPaperDTO {
+    public toPaperDTO(row: DbPaperRow): LibraryPaperDTO {
+        const entry = row.entry;
         const pdfArtifact = entry.artifacts.find((a) => a.format === 'pdf');
         const htmlArtifact = entry.artifacts.find((a) => a.format === 'html');
 
-        const pdfFile = this.resolveArtifactFile(entry.metadata.id, 'pdf');
-        const htmlFile = this.resolveArtifactFile(entry.metadata.id, 'html');
-        const textFile = this.resolveArtifactFile(entry.metadata.id, 'text');
-        const mdFile = this.resolveArtifactFile(entry.metadata.id, 'markdown');
+        const isLocalBackend = this.objectStorage.backend === 'local';
+        const pdfFile = isLocalBackend ? this.resolveArtifactFile(entry.metadata.id, 'pdf') : null;
+        const htmlFile = isLocalBackend ? this.resolveArtifactFile(entry.metadata.id, 'html') : null;
+        const textFile = isLocalBackend ? this.resolveArtifactFile(entry.metadata.id, 'text') : null;
+        const mdFile = isLocalBackend
+            ? this.resolveArtifactFile(entry.metadata.id, 'markdown')
+            : null;
 
         let pdfByteSize = pdfArtifact?.byteSize;
         if (pdfByteSize === undefined && pdfFile) {
@@ -198,8 +324,8 @@ export class LibraryService extends EventEmitter {
 
         const hasPdf = Boolean(pdfFile || pdfArtifact);
         const hasHtml = Boolean(htmlFile || htmlArtifact);
-        const hasText = Boolean(textFile);
-        const hasMarkdown = Boolean(mdFile);
+        const hasText = Boolean(textFile || pdfArtifact?.extractedTextPath);
+        const hasMarkdown = Boolean(mdFile || htmlArtifact?.markdownPath);
 
         const localStatus: LibraryPaperDTO['localStatus'] = hasPdf
             ? 'downloaded_pdf'
@@ -226,19 +352,23 @@ export class LibraryService extends EventEmitter {
                 authModeUsed: latestArtifact?.authModeUsed,
             },
             localStatus,
-            score: hit?.score,
-            matchedFields: hit?.matchedFields,
-            matchedTerms: hit?.matchedTerms,
-            snippets: hit?.snippets,
+            isUserUploaded: row.isUserUploaded,
+            score: row.score,
+            matchedFields: row.matchedFields,
+            snippets: row.snippets,
         };
     }
 
     public getLocalStatus(
         paperId: string,
     ): 'downloaded_pdf' | 'downloaded_html' | 'metadata_only' | 'not_downloaded' {
-        const entry = this.repository.getEntry(paperId);
-        if (!entry) return 'not_downloaded';
-        return this.toPaperDTO(entry).localStatus;
+        const row = this.db.getPaperById(paperId);
+        if (!row) return 'not_downloaded';
+        return this.toPaperDTO(row).localStatus;
+    }
+
+    public findBySha256(sha256: string): DuplicateArtifactHit | null {
+        return this.db.findBySha256(sha256);
     }
 
     public listPapers(params: LibraryListParams = {}): {
@@ -247,86 +377,66 @@ export class LibraryService extends EventEmitter {
         page: number;
         pageSize: number;
     } {
-        const downloadedOnly = params.downloadedOnly ?? true;
-        const page = Math.max(1, params.page ?? 1);
-        const pageSize = Math.min(Math.max(1, params.pageSize ?? 50), 200);
-        const normDisc = params.discipline?.trim().toLowerCase();
-        const normPub = params.publisher?.trim().toLowerCase();
+        const disciplines = [
+            ...(params.disciplines ?? []),
+            ...(params.discipline && params.discipline !== 'all' ? [params.discipline] : []),
+        ];
+        const publishers = [
+            ...(params.publishers ?? []),
+            ...(params.publisher ? [params.publisher] : []),
+        ];
 
-        let items = this.repository.listEntries().map((e) => this.toPaperDTO(e));
+        const dbQuery: DbQueryParams = {
+            query: params.query,
+            disciplines: disciplines.length > 0 ? disciplines : undefined,
+            publishers: publishers.length > 0 ? publishers : undefined,
+            author: params.author,
+            keywords: params.keywords,
+            yearFrom: params.yearFrom,
+            yearTo: params.yearTo,
+            format: params.format,
+            downloadedOnly: params.downloadedOnly ?? true,
+            uploadedOnly: params.uploadedOnly,
+            sort: params.sort ?? 'recent',
+            page: params.page ?? 1,
+            pageSize: params.pageSize ?? 50,
+        };
 
-        if (downloadedOnly) {
-            items = items.filter((p) => p.localStatus !== 'metadata_only');
-        }
-        if (params.format === 'pdf') {
-            items = items.filter((p) => p.availability.hasPdf);
-        } else if (params.format === 'html') {
-            items = items.filter((p) => p.availability.hasHtml || p.availability.hasMarkdown);
-        }
-        if (normDisc && normDisc !== 'all') {
-            items = items.filter((p) => (p.metadata.discipline ?? 'unclassified').toLowerCase() === normDisc);
-        }
-        if (normPub) {
-            items = items.filter((p) =>
-                (p.metadata.publisher ?? '').toLowerCase().includes(normPub),
-            );
-        }
-        if (params.yearFrom !== undefined) {
-            items = items.filter(
-                (p) => p.metadata.year !== undefined && p.metadata.year >= params.yearFrom!,
-            );
-        }
-        if (params.yearTo !== undefined) {
-            items = items.filter(
-                (p) => p.metadata.year !== undefined && p.metadata.year <= params.yearTo!,
-            );
-        }
-
-        const sort = params.sort ?? 'recent';
-        items.sort((a, b) => {
-            if (sort === 'year_desc') {
-                return (b.metadata.year ?? 0) - (a.metadata.year ?? 0);
-            }
-            if (sort === 'year_asc') {
-                return (a.metadata.year ?? 9999) - (b.metadata.year ?? 9999);
-            }
-            if (sort === 'citations_desc') {
-                return (b.metadata.citationCount ?? 0) - (a.metadata.citationCount ?? 0);
-            }
-            if (sort === 'title_asc') {
-                return a.metadata.title.localeCompare(b.metadata.title);
-            }
-            // default: recent downloadedAt or scrapedAt
-            const aTime = a.availability.downloadedAt ?? a.metadata.scrapedAt;
-            const bTime = b.availability.downloadedAt ?? b.metadata.scrapedAt;
-            return bTime.localeCompare(aTime);
-        });
-
-        const total = items.length;
-        const start = (page - 1) * pageSize;
+        const result = this.db.queryPapers(dbQuery);
         return {
-            items: items.slice(start, start + pageSize),
-            total,
-            page,
-            pageSize,
+            items: result.items.map((row) => this.toPaperDTO(row)),
+            total: result.total,
+            page: result.page,
+            pageSize: result.pageSize,
         };
     }
 
-    public searchPapers(options: LocalSearchOptions): LibraryPaperDTO[] {
-        const entries = this.repository.listEntries();
-        const hits = searchLocalLibrary(entries, options, {
-            dataDir: this.config.dataDir,
-            papersDir: this.config.papersDir,
+    public searchPapers(
+        options: LocalSearchOptions & { publishers?: string[]; uploadedOnly?: boolean },
+    ): LibraryPaperDTO[] {
+        const result = this.db.queryPapers({
+            query: options.query,
+            keywords: options.keywords,
+            disciplines: options.subjects,
+            publishers: options.publishers,
+            author: options.author,
+            yearFrom: options.yearFrom,
+            yearTo: options.yearTo,
+            downloadedOnly: options.downloadedOnly ?? true,
+            uploadedOnly: options.uploadedOnly,
+            format: options.format,
+            page: 1,
+            pageSize: options.limit ?? 50,
         });
-        return hits.map((hit) => this.toPaperDTO(hit.entry, hit));
+        return result.items.map((row) => this.toPaperDTO(row));
     }
 
     public getPaperDetail(paperId: string): LibraryPaperDetailDTO | null {
-        const entry = this.repository.getEntry(paperId);
-        if (!entry) return null;
-        const base = this.toPaperDTO(entry);
-        const bibtex = formatBibtex([entry]).trim();
-        const cslArr = JSON.parse(formatCslJson([entry])) as Array<Record<string, unknown>>;
+        const row = this.db.getPaperById(paperId);
+        if (!row) return null;
+        const base = this.toPaperDTO(row);
+        const bibtex = formatBibtex([row.entry]).trim();
+        const cslArr = JSON.parse(formatCslJson([row.entry])) as Array<Record<string, unknown>>;
         return {
             ...base,
             bibtex,
@@ -336,125 +446,264 @@ export class LibraryService extends EventEmitter {
 
     public updatePaper(
         paperId: string,
-        patch: { discipline?: Discipline; keywords?: string[]; title?: string },
+        patch: PatchPaperInput,
     ): LibraryPaperDetailDTO | null {
-        const updated = this.repository.patchMetadata(paperId, patch);
-        if (!updated) return null;
-        this.notifyUpdated();
+        const updatedDb = this.db.patchPaper(paperId, patch);
+        if (!updatedDb) return null;
+
+        // Keep catalog.jsonl mirror in sync for CLI tools
+        this.repository.upsertMetadata(updatedDb.entry.metadata);
+        this.emit('updated');
         return this.getPaperDetail(paperId);
     }
 
     public async extractPaperText(paperId: string): Promise<LibraryPaperDetailDTO | null> {
-        const pdf = this.resolveArtifactFile(paperId, 'pdf');
-        if (!pdf) return null;
+        const row = this.db.getPaperById(paperId);
+        if (!row) return null;
 
-        const pdfArtifact = pdf.entry.artifacts.find((a) => a.format === 'pdf');
-        const extracted = await extractPdfTextFromFile(pdf.absPath);
-        const textPath =
-            extracted.text.length > 0
-                ? this.repository.saveExtractedPdfText(pdf.entry.metadata, extracted.text)
-                : undefined;
+        let extracted;
+        if (this.objectStorage.backend === 'local') {
+            const pdf = this.resolveArtifactFile(paperId, 'pdf');
+            if (!pdf) return null;
+            extracted = await extractPdfTextFromFile(pdf.absPath);
+        } else {
+            const obj = this.resolveArtifactObjectKey(paperId, 'pdf');
+            if (!obj) return null;
+            const buf = await this.objectStorage.getBuffer(obj.key);
+            if (!buf) return null;
+            extracted = await extractPdfTextFromBuffer(buf);
+        }
+
+        const pdfArtifact = row.entry.artifacts.find((a) => a.format === 'pdf');
+        let textPath: string | undefined;
+
+        if (extracted.text.length > 0) {
+            if (this.objectStorage.backend === 'local') {
+                textPath = this.repository.saveExtractedPdfText(row.entry.metadata, extracted.text);
+            } else {
+                const yearDir = row.entry.metadata.year
+                    ? String(row.entry.metadata.year)
+                    : 'undated';
+                const slug = slugifyTitle(row.entry.metadata.title, row.entry.metadata.id);
+                textPath = `${yearDir}/${slug}/fulltext.txt`;
+                await this.objectStorage.putBuffer(
+                    textPath,
+                    Buffer.from(extracted.text, 'utf8'),
+                    'text/plain; charset=utf-8',
+                );
+            }
+        }
 
         if (pdfArtifact) {
-            this.repository.recordArtifact(paperId, {
+            const updatedArtifact = {
                 ...pdfArtifact,
                 pageCount: extracted.pageCount,
                 needsOcr: extracted.needsOcr,
                 extractedTextPath: textPath,
+            };
+            const nextArtifacts = row.entry.artifacts.map((a) =>
+                a.format === 'pdf' ? updatedArtifact : a,
+            );
+            this.db.upsertPaper({
+                metadata: row.entry.metadata,
+                artifacts: nextArtifacts,
+                fulltext: extracted.text,
+                isUserUploaded: row.isUserUploaded,
+                storageBackend: this.objectStorage.backend,
             });
+            if (this.objectStorage.backend === 'local') {
+                this.repository.recordArtifact(paperId, updatedArtifact);
+            }
         }
-        this.notifyUpdated();
+
+        this.emit('updated');
         return this.getPaperDetail(paperId);
     }
 
-    public deletePaper(paperId: string): boolean {
-        const removed = this.repository.removePaper(paperId);
-        if (removed) {
-            this.notifyUpdated();
+    /**
+     * Persists a user-uploaded PDF + metadata into ObjectStorage, extracts text,
+     * and indexes immediately into SQLite + FTS5 (and catalog.jsonl for local mode).
+     */
+    public async saveUploadedPaper(input: SaveUploadPaperInput): Promise<{
+        paper: LibraryPaperDetailDTO;
+        sha256: string;
+    }> {
+        const sha256 = createHash('sha256').update(input.pdfBuffer).digest('hex');
+
+        if (!input.overwriteDuplicate) {
+            const dupSha = this.db.findBySha256(sha256);
+            if (dupSha) {
+                const err = new Error(
+                    `Duplicate PDF already exists in library: "${dupSha.title}"`,
+                ) as Error & { statusCode?: number; existingPaperId?: string };
+                err.statusCode = 409;
+                err.existingPaperId = dupSha.paperId;
+                throw err;
+            }
+            if (input.doi) {
+                const dupDoi = this.db.findByDoi(input.doi);
+                if (dupDoi && dupDoi.entry.artifacts.some((a) => a.format === 'pdf')) {
+                    const err = new Error(
+                        `A paper with DOI ${normalizeDoi(input.doi)} already has a downloaded PDF in your library.`,
+                    ) as Error & { statusCode?: number; existingPaperId?: string };
+                    err.statusCode = 409;
+                    err.existingPaperId = dupDoi.entry.metadata.id;
+                    throw err;
+                }
+            }
         }
-        return removed;
+
+        const normalizedDoi = normalizeDoi(input.doi);
+        const canonicalUrl =
+            input.canonicalUrl?.trim() ||
+            (normalizedDoi
+                ? `https://doi.org/${normalizedDoi}`
+                : `https://local.human-hub.invalid/uploads/${sha256.slice(0, 16)}`);
+
+        const paperId = normalizedDoi
+            ? buildPaperId(normalizedDoi, canonicalUrl)
+            : `upload:${sha256.slice(0, 16)}`;
+
+        const now = new Date().toISOString();
+        const metadata: PaperMetadata = PaperMetadataSchema.parse({
+            id: paperId,
+            ...(normalizedDoi ? { doi: normalizedDoi } : {}),
+            title: input.title,
+            authors: input.authors,
+            ...(input.year ? { year: input.year } : {}),
+            ...(input.venue ? { venue: input.venue } : {}),
+            ...(input.volume ? { volume: input.volume } : {}),
+            ...(input.issue ? { issue: input.issue } : {}),
+            ...(input.pages ? { pages: input.pages } : {}),
+            ...(input.publisher ? { publisher: input.publisher } : {}),
+            ...(input.abstract ? { abstract: input.abstract } : {}),
+            keywords: input.keywords,
+            discipline: input.discipline,
+            canonicalUrl,
+            sourceDatabase: 'User Upload',
+            referencedDois: [],
+            scrapedAt: now,
+        });
+
+        let extractedText = '';
+        let pageCount: number | undefined;
+        let needsOcr = false;
+        try {
+            const extraction = await extractPdfTextFromBuffer(input.pdfBuffer);
+            extractedText = extraction.text;
+            pageCount = extraction.pageCount;
+            needsOcr = extraction.needsOcr;
+        } catch {
+            // Still save the PDF even if text extraction fails on a malformed/scanned PDF
+            needsOcr = true;
+        }
+
+        const yearDir = metadata.year ? String(metadata.year) : 'undated';
+        const slug = slugifyTitle(metadata.title, metadata.id);
+        const relPdfKey = `${yearDir}/${slug}/paper.pdf`;
+        const relTextKey = `${yearDir}/${slug}/fulltext.txt`;
+
+        let storedPdfPath: string;
+        let storedTextPath: string | undefined;
+
+        if (this.objectStorage.backend === 'local') {
+            this.repository.upsertMetadata(metadata);
+            const paperDir = this.repository.getPaperDir(metadata);
+            const absPdfPath = join(paperDir, 'paper.pdf');
+            const relToPapers = relative(resolve(this.config.papersDir), absPdfPath);
+            await this.objectStorage.putBuffer(relToPapers, input.pdfBuffer, 'application/pdf');
+            storedPdfPath = relative(this.config.dataDir, absPdfPath);
+            if (extractedText.length > 0) {
+                storedTextPath = this.repository.saveExtractedPdfText(metadata, extractedText);
+            }
+            this.repository.recordArtifact(paperId, {
+                paperId,
+                format: 'pdf',
+                filePath: storedPdfPath,
+                sha256,
+                byteSize: input.pdfBuffer.byteLength,
+                ...(pageCount ? { pageCount } : {}),
+                needsOcr,
+                ...(storedTextPath ? { extractedTextPath: storedTextPath } : {}),
+                downloadedAt: now,
+                authModeUsed: 'open-access-only',
+            });
+        } else {
+            storedPdfPath = await this.objectStorage.putBuffer(
+                relPdfKey,
+                input.pdfBuffer,
+                'application/pdf',
+            );
+            if (extractedText.length > 0) {
+                storedTextPath = await this.objectStorage.putBuffer(
+                    relTextKey,
+                    Buffer.from(extractedText, 'utf8'),
+                    'text/plain; charset=utf-8',
+                );
+            }
+        }
+
+        const artifact = {
+            paperId,
+            format: 'pdf' as const,
+            filePath: storedPdfPath,
+            sha256,
+            byteSize: input.pdfBuffer.byteLength,
+            ...(pageCount ? { pageCount } : {}),
+            needsOcr,
+            ...(storedTextPath ? { extractedTextPath: storedTextPath } : {}),
+            downloadedAt: now,
+            authModeUsed: 'open-access-only' as const,
+        };
+
+        this.db.upsertPaper({
+            metadata,
+            artifacts: [artifact],
+            fulltext: extractedText,
+            isUserUploaded: true,
+            storageBackend: this.objectStorage.backend,
+        });
+
+        this.emit('updated');
+        const detail = this.getPaperDetail(paperId);
+        if (!detail) {
+            throw new Error('Failed to load newly uploaded paper from database.');
+        }
+        return { paper: detail, sha256 };
+    }
+
+    public deletePaper(paperId: string): boolean {
+        const deletedDb = this.db.deletePaper(paperId);
+        const deletedRepo = this.repository.removePaper(paperId);
+        if (deletedDb || deletedRepo) {
+            this.emit('updated');
+            return true;
+        }
+        return false;
     }
 
     public getSummary(downloadedOnly = true): LibrarySummaryDTO {
-        const entries = this.repository.listEntries();
-        const base = summarizeLibrarySubjects(
-            entries,
-            { dataDir: this.config.dataDir, papersDir: this.config.papersDir },
-            downloadedOnly,
-        );
-
-        let downloadedPdfs = 0;
-        let downloadedHtmlOnly = 0;
-        let metadataOnly = 0;
-        let totalStorageBytes = 0;
-        const publisherCounts = new Map<string, number>();
-        const yearCounts = new Map<number, number>();
-
-        for (const entry of entries) {
-            const dto = this.toPaperDTO(entry);
-            if (dto.localStatus === 'downloaded_pdf') {
-                downloadedPdfs += 1;
-            } else if (dto.localStatus === 'downloaded_html') {
-                downloadedHtmlOnly += 1;
-            } else {
-                metadataOnly += 1;
-            }
-
-            for (const artifact of entry.artifacts) {
-                totalStorageBytes += artifact.byteSize;
-            }
-
-            if (downloadedOnly && dto.localStatus === 'metadata_only') continue;
-
-            if (entry.metadata.publisher) {
-                publisherCounts.set(
-                    entry.metadata.publisher,
-                    (publisherCounts.get(entry.metadata.publisher) ?? 0) + 1,
-                );
-            }
-            if (entry.metadata.year) {
-                yearCounts.set(entry.metadata.year, (yearCounts.get(entry.metadata.year) ?? 0) + 1);
-            }
-        }
-
-        const publishers = Array.from(publisherCounts.entries())
-            .map(([publisher, count]) => ({ publisher, count }))
-            .sort((a, b) => b.count - a.count || a.publisher.localeCompare(b.publisher))
-            .slice(0, 25);
-
-        const years = Array.from(yearCounts.entries())
-            .map(([year, count]) => ({ year, count }))
-            .sort((a, b) => b.year - a.year);
-
-        return {
-            totalPapers: base.totalPapers,
-            downloadedPapers: base.downloadedPapers,
-            downloadedPdfs,
-            downloadedHtmlOnly,
-            metadataOnly,
-            totalStorageBytes,
-            disciplines: base.disciplines,
-            publishers,
-            years,
-            topKeywords: base.topKeywords,
-        };
+        return this.db.getSummary(downloadedOnly);
     }
 
-    public exportEntries(filter?: { ids?: string[]; discipline?: string; downloadedOnly?: boolean }): {
+    public exportEntries(filter?: {
+        ids?: string[];
+        discipline?: string;
+        downloadedOnly?: boolean;
+    }): {
         bibtex: string;
         cslJson: string;
     } {
-        let entries = this.repository.listEntries();
+        const result = this.db.queryPapers({
+            disciplines: filter?.discipline ? [filter.discipline] : undefined,
+            downloadedOnly: filter?.downloadedOnly ?? false,
+            page: 1,
+            pageSize: 10000,
+        });
+        let entries = result.items.map((r) => r.entry);
         if (filter?.ids && filter.ids.length > 0) {
             const idSet = new Set(filter.ids);
             entries = entries.filter((e) => idSet.has(e.metadata.id));
-        }
-        if (filter?.discipline) {
-            const disc = filter.discipline.toLowerCase();
-            entries = entries.filter((e) => (e.metadata.discipline ?? '').toLowerCase() === disc);
-        }
-        if (filter?.downloadedOnly) {
-            entries = entries.filter((e) => this.toPaperDTO(e).localStatus !== 'metadata_only');
         }
         return {
             bibtex: formatBibtex(entries),

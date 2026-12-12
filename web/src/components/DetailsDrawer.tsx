@@ -26,7 +26,12 @@ import {
     patchPaper,
 } from '../api/client';
 import type { Discipline, LibraryPaper, RemotePaperCandidate } from '../api/types';
-import { AccessStrategyBadge, DisciplineBadge, LocalStatusBadge } from './StatusBadge';
+import {
+    AccessStrategyBadge,
+    DisciplineBadge,
+    LocalStatusBadge,
+    UploadedBadge,
+} from './StatusBadge';
 
 interface DetailsDrawerProps {
     localPaper: LibraryPaper | null;
@@ -133,10 +138,10 @@ export function DetailsDrawer({
     };
 
     return (
-        <aside className="flex h-full w-[356px] shrink-0 flex-col border-l border-[#E5E7EB] bg-white">
+        <aside className="flex h-full w-[356px] shrink-0 flex-col border-l border-[#E5E7EB] bg-white dark:border-[#333639] dark:bg-[#1E1F20]">
             {/* Drawer Header */}
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#E5E7EB] px-4">
-                <span className="text-[13px] font-semibold text-[#1F2937]">
+            <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#E5E7EB] px-4 dark:border-[#333639]">
+                <span className="text-[13px] font-semibold text-[#1F2937] dark:text-[#E3E3E3]">
                     {resolvedLocal
                         ? 'Paper Details'
                         : remoteCandidate
@@ -147,7 +152,7 @@ export function DetailsDrawer({
                     type="button"
                     onClick={onClose}
                     title="Close details panel (i)"
-                    className="rounded-full p-1 text-[#5F6368] hover:bg-[#F3F4F6]"
+                    className="rounded-full p-1 text-[#5F6368] hover:bg-[#F3F4F6] dark:text-[#9AA0A6] dark:hover:bg-[#282A2C]"
                 >
                     <X className="h-4 w-4" />
                 </button>
@@ -156,11 +161,11 @@ export function DetailsDrawer({
             {/* Empty State */}
             {!resolvedLocal && !remoteCandidate && (
                 <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-                    <FileText className="mb-3 h-10 w-10 text-[#CBD5E1]" />
-                    <p className="text-[13px] font-medium text-[#4B5563]">
+                    <FileText className="mb-3 h-10 w-10 text-[#CBD5E1] dark:text-[#3C4043]" />
+                    <p className="text-[13px] font-medium text-[#4B5563] dark:text-[#C4C7C5]">
                         Select a paper to view details
                     </p>
-                    <p className="mt-1 text-[12px] text-[#6B7280]">
+                    <p className="mt-1 text-[12px] text-[#6B7280] dark:text-[#9AA0A6]">
                         Inspect metadata, abstract, BibTeX citations, file hashes, or download
                         options.
                     </p>
@@ -174,18 +179,19 @@ export function DetailsDrawer({
                     <div>
                         <div className="mb-2 flex flex-wrap items-center gap-1.5">
                             <LocalStatusBadge status={resolvedLocal.localStatus} />
+                            {resolvedLocal.isUserUploaded && <UploadedBadge />}
                             <DisciplineBadge discipline={resolvedLocal.metadata.discipline} />
                             {resolvedLocal.availability.needsOcr && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF7E0] px-2 py-0.5 text-[11px] font-medium text-[#B06000]">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF7E0] px-2 py-0.5 text-[11px] font-medium text-[#B06000] dark:bg-[#3F2E00] dark:text-[#FDD663]">
                                     <AlertTriangle className="h-3 w-3" />
                                     Needs OCR
                                 </span>
                             )}
                         </div>
-                        <h2 className="font-serif text-[15px] leading-snug font-semibold text-[#111827]">
+                        <h2 className="font-serif text-[15px] leading-snug font-semibold text-[#111827] dark:text-[#E3E3E3]">
                             {resolvedLocal.metadata.title}
                         </h2>
-                        <p className="mt-1 text-[12px] text-[#4B5563]">
+                        <p className="mt-1 text-[12px] text-[#4B5563] dark:text-[#C4C7C5]">
                             {formatAuthors(resolvedLocal.metadata.authors)}
                         </p>
                     </div>
@@ -198,7 +204,7 @@ export function DetailsDrawer({
                             <button
                                 type="button"
                                 onClick={() => onOpenReader(resolvedLocal)}
-                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#1A73E8] px-3 py-2 text-[12.5px] font-medium text-white shadow-2xs transition hover:bg-[#1557B0]"
+                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#1A73E8] px-3 py-2 text-[12.5px] font-medium text-white shadow-2xs transition hover:bg-[#1557B0] dark:bg-[#8AB4F8] dark:text-[#131314] dark:hover:bg-[#A8C7FA]"
                             >
                                 <BookOpen className="h-3.5 w-3.5" />
                                 Read Paper
@@ -207,7 +213,7 @@ export function DetailsDrawer({
                         {resolvedLocal.availability.hasPdf && (
                             <a
                                 href={getPdfUrl(resolvedLocal.id, true)}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-3 py-2 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#F3F4F6]"
+                                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-3 py-2 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#F3F4F6] dark:border-[#333639] dark:bg-[#282A2C] dark:text-[#E3E3E3] dark:hover:bg-[#333639]"
                             >
                                 <Download className="h-3.5 w-3.5" />
                                 PDF
@@ -217,10 +223,10 @@ export function DetailsDrawer({
                             type="button"
                             onClick={copyBibtex}
                             disabled={!detailQuery.data?.bibtex}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-3 py-2 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#F3F4F6] disabled:opacity-50"
+                            className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-3 py-2 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#F3F4F6] disabled:opacity-50 dark:border-[#333639] dark:bg-[#282A2C] dark:text-[#E3E3E3] dark:hover:bg-[#333639]"
                         >
                             {copiedBibtex ? (
-                                <Check className="h-3.5 w-3.5 text-[#137333]" />
+                                <Check className="h-3.5 w-3.5 text-[#137333] dark:text-[#81C995]" />
                             ) : (
                                 <Copy className="h-3.5 w-3.5" />
                             )}
@@ -231,17 +237,17 @@ export function DetailsDrawer({
                     {/* Abstract */}
                     {resolvedLocal.metadata.abstract && (
                         <div>
-                            <h3 className="mb-1 text-[11px] font-semibold tracking-wider text-[#5F6368] uppercase">
+                            <h3 className="mb-1 text-[11px] font-semibold tracking-wider text-[#5F6368] uppercase dark:text-[#9AA0A6]">
                                 Abstract
                             </h3>
-                            <p className="max-h-40 overflow-y-auto rounded-xl border border-[#F1F5F9] bg-[#F9FAFB] p-2.5 text-[12px] leading-relaxed text-[#374151]">
+                            <p className="max-h-40 overflow-y-auto rounded-xl border border-[#F1F5F9] bg-[#F9FAFB] p-2.5 text-[12px] leading-relaxed text-[#374151] dark:border-[#282A2C] dark:bg-[#131314] dark:text-[#C4C7C5]">
                                 {resolvedLocal.metadata.abstract}
                             </p>
                         </div>
                     )}
 
                     {/* Bibliographic Properties */}
-                    <div className="space-y-1.5 rounded-xl border border-[#F1F5F9] bg-[#FAFBFC] p-3 text-[12px]">
+                    <div className="space-y-1.5 rounded-xl border border-[#F1F5F9] bg-[#FAFBFC] p-3 text-[12px] dark:border-[#282A2C] dark:bg-[#131314]">
                         <MetaRow label="Year" value={String(resolvedLocal.metadata.year ?? '—')} />
                         <MetaRow label="Venue" value={resolvedLocal.metadata.venue ?? '—'} />
                         <MetaRow
@@ -260,44 +266,53 @@ export function DetailsDrawer({
                         )}
                         {resolvedLocal.metadata.doi && (
                             <div className="flex items-start justify-between gap-2">
-                                <span className="shrink-0 text-[#6B7280]">DOI</span>
+                                <span className="shrink-0 text-[#6B7280] dark:text-[#9AA0A6]">
+                                    DOI
+                                </span>
                                 <a
                                     href={`https://doi.org/${resolvedLocal.metadata.doi}`}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="truncate font-mono text-[11.5px] text-[#1A73E8] hover:underline"
+                                    className="truncate font-mono text-[11.5px] text-[#1A73E8] hover:underline dark:text-[#8AB4F8]"
                                 >
                                     {resolvedLocal.metadata.doi}
                                 </a>
                             </div>
                         )}
-                        <div className="flex items-start justify-between gap-2">
-                            <span className="shrink-0 text-[#6B7280]">Source</span>
-                            <a
-                                href={resolvedLocal.metadata.canonicalUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 truncate text-[#1A73E8] hover:underline"
-                            >
-                                Open URL
-                                <ExternalLink className="h-3 w-3 shrink-0" />
-                            </a>
-                        </div>
+                        {resolvedLocal.metadata.canonicalUrl &&
+                            !resolvedLocal.metadata.canonicalUrl.startsWith(
+                                'https://local.human-hub/',
+                            ) && (
+                                <div className="flex items-start justify-between gap-2">
+                                    <span className="shrink-0 text-[#6B7280] dark:text-[#9AA0A6]">
+                                        Source
+                                    </span>
+                                    <a
+                                        href={resolvedLocal.metadata.canonicalUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 truncate text-[#1A73E8] hover:underline dark:text-[#8AB4F8]"
+                                    >
+                                        Open URL
+                                        <ExternalLink className="h-3 w-3 shrink-0" />
+                                    </a>
+                                </div>
+                            )}
                     </div>
 
                     {/* Editable Organization (Discipline & Tags) */}
-                    <div className="space-y-2.5 border-t border-[#E5E7EB] pt-3">
-                        <h3 className="text-[11px] font-semibold tracking-wider text-[#5F6368] uppercase">
+                    <div className="space-y-2.5 border-t border-[#E5E7EB] pt-3 dark:border-[#333639]">
+                        <h3 className="text-[11px] font-semibold tracking-wider text-[#5F6368] uppercase dark:text-[#9AA0A6]">
                             Organize
                         </h3>
                         <div>
-                            <label className="mb-1 block text-[11.5px] text-[#5F6368]">
+                            <label className="mb-1 block text-[11.5px] text-[#5F6368] dark:text-[#9AA0A6]">
                                 Discipline Folder
                             </label>
                             <select
                                 value={disciplineDraft}
                                 onChange={(e) => setDisciplineDraft(e.target.value)}
-                                className="w-full rounded-lg border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[12.5px]"
+                                className="w-full rounded-lg border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[12.5px] text-[#1F2937] dark:border-[#3C4043] dark:bg-[#131314] dark:text-[#E3E3E3]"
                             >
                                 <option value="history">History</option>
                                 <option value="archaeology">Archaeology</option>
@@ -306,7 +321,7 @@ export function DetailsDrawer({
                             </select>
                         </div>
                         <div>
-                            <label className="mb-1 block text-[11.5px] text-[#5F6368]">
+                            <label className="mb-1 block text-[11.5px] text-[#5F6368] dark:text-[#9AA0A6]">
                                 Keywords (comma-separated)
                             </label>
                             <input
@@ -314,30 +329,30 @@ export function DetailsDrawer({
                                 value={keywordsDraft}
                                 onChange={(e) => setKeywordsDraft(e.target.value)}
                                 placeholder="e.g. Aristotle, ethics, bronze age"
-                                className="w-full rounded-lg border border-[#D1D5DB] px-2.5 py-1.5 text-[12.5px]"
+                                className="w-full rounded-lg border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[12.5px] text-[#1F2937] dark:border-[#3C4043] dark:bg-[#131314] dark:text-[#E3E3E3]"
                             />
                         </div>
                         <button
                             type="button"
                             onClick={() => saveMutation.mutate()}
                             disabled={saveMutation.isPending}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#DADCE0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#1F2937] transition hover:bg-[#F3F4F6] disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#DADCE0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#1F2937] transition hover:bg-[#F3F4F6] disabled:opacity-50 dark:border-[#333639] dark:bg-[#282A2C] dark:text-[#E3E3E3] dark:hover:bg-[#333639]"
                         >
                             {saveMutation.isPending ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             ) : (
-                                <Save className="h-3.5 w-3.5 text-[#1A73E8]" />
+                                <Save className="h-3.5 w-3.5 text-[#1A73E8] dark:text-[#8AB4F8]" />
                             )}
                             Save Changes
                         </button>
                     </div>
 
                     {/* Local File Info & Maintenance */}
-                    <div className="space-y-2 border-t border-[#E5E7EB] pt-3">
-                        <h3 className="text-[11px] font-semibold tracking-wider text-[#5F6368] uppercase">
+                    <div className="space-y-2 border-t border-[#E5E7EB] pt-3 dark:border-[#333639]">
+                        <h3 className="text-[11px] font-semibold tracking-wider text-[#5F6368] uppercase dark:text-[#9AA0A6]">
                             Local Files
                         </h3>
-                        <div className="space-y-1 text-[11.5px] text-[#5F6368]">
+                        <div className="space-y-1 text-[11.5px] text-[#5F6368] dark:text-[#9AA0A6]">
                             <MetaRow
                                 label="PDF Size"
                                 value={formatBytes(resolvedLocal.availability.pdfByteSize)}
@@ -369,7 +384,7 @@ export function DetailsDrawer({
                                     type="button"
                                     onClick={() => extractMutation.mutate()}
                                     disabled={extractMutation.isPending}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] px-2.5 py-1.5 text-[11.5px] font-medium text-[#374151] hover:bg-[#F3F4F6] disabled:opacity-50"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] px-2.5 py-1.5 text-[11.5px] font-medium text-[#374151] hover:bg-[#F3F4F6] disabled:opacity-50 dark:border-[#333639] dark:text-[#E3E3E3] dark:hover:bg-[#282A2C]"
                                 >
                                     <RefreshCw
                                         className={`h-3 w-3 ${extractMutation.isPending ? 'animate-spin' : ''}`}
@@ -382,7 +397,7 @@ export function DetailsDrawer({
                                 <button
                                     type="button"
                                     onClick={() => setConfirmDelete(true)}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-[11.5px] font-medium text-[#C5221F] hover:bg-[#FCE8E6]"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-[11.5px] font-medium text-[#C5221F] hover:bg-[#FCE8E6] dark:text-[#F28B82] dark:hover:bg-[#3C1414]"
                                 >
                                     <Trash2 className="h-3 w-3" />
                                     Delete
@@ -400,7 +415,7 @@ export function DetailsDrawer({
                                     <button
                                         type="button"
                                         onClick={() => setConfirmDelete(false)}
-                                        className="rounded-lg px-2 py-1.5 text-[11.5px] text-[#5F6368] hover:bg-[#F3F4F6]"
+                                        className="rounded-lg px-2 py-1.5 text-[11.5px] text-[#5F6368] hover:bg-[#F3F4F6] dark:text-[#9AA0A6] dark:hover:bg-[#282A2C]"
                                     >
                                         Cancel
                                     </button>
@@ -423,10 +438,10 @@ export function DetailsDrawer({
                             />
                             <DisciplineBadge discipline={remoteCandidate.paper.discipline} />
                         </div>
-                        <h2 className="font-serif text-[15px] leading-snug font-semibold text-[#111827]">
+                        <h2 className="font-serif text-[15px] leading-snug font-semibold text-[#111827] dark:text-[#E3E3E3]">
                             {remoteCandidate.paper.title}
                         </h2>
-                        <p className="mt-1 text-[12px] text-[#4B5563]">
+                        <p className="mt-1 text-[12px] text-[#4B5563] dark:text-[#C4C7C5]">
                             {formatAuthors(remoteCandidate.paper.authors)}
                         </p>
                     </div>
@@ -460,7 +475,7 @@ export function DetailsDrawer({
                                     <button
                                         type="button"
                                         onClick={() => onQuickDownload(remoteCandidate, 'auto')}
-                                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#1A73E8] px-3 py-2 text-[12.5px] font-medium text-white hover:bg-[#1557B0]"
+                                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#1A73E8] px-3 py-2 text-[12.5px] font-medium text-white hover:bg-[#1557B0] dark:bg-[#8AB4F8] dark:text-[#131314] dark:hover:bg-[#A8C7FA]"
                                     >
                                         <CloudDownload className="h-4 w-4" />
                                         Download via CUHK EZproxy
@@ -481,7 +496,7 @@ export function DetailsDrawer({
                                 <button
                                     type="button"
                                     onClick={() => onSaveMetadataOnly(remoteCandidate)}
-                                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#374151] hover:bg-[#F3F4F6]"
+                                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-[#DADCE0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#374151] hover:bg-[#F3F4F6] dark:border-[#333639] dark:bg-[#282A2C] dark:text-[#E3E3E3] dark:hover:bg-[#333639]"
                                 >
                                     Save Metadata to Catalog Only
                                 </button>
@@ -490,9 +505,9 @@ export function DetailsDrawer({
                     </div>
 
                     {remoteCandidate.blockedReason && (
-                        <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-[11.5px] text-[#92400E]">
+                        <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-[11.5px] text-[#92400E] dark:border-[#5C4400] dark:bg-[#332600] dark:text-[#FDD663]">
                             <strong>CUHK login required for paywalled full text:</strong> Run{' '}
-                            <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px]">
+                            <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] dark:bg-[#131314]">
                                 pnpm run auth:login
                             </code>{' '}
                             in your terminal, then refresh CUHK session in the sidebar.
@@ -501,16 +516,16 @@ export function DetailsDrawer({
 
                     {remoteCandidate.paper.abstract && (
                         <div>
-                            <h3 className="mb-1 text-[11px] font-semibold tracking-wider text-[#5F6368] uppercase">
+                            <h3 className="mb-1 text-[11px] font-semibold tracking-wider text-[#5F6368] uppercase dark:text-[#9AA0A6]">
                                 Abstract
                             </h3>
-                            <p className="max-h-56 overflow-y-auto rounded-xl border border-[#F1F5F9] bg-[#F9FAFB] p-2.5 text-[12px] leading-relaxed text-[#374151]">
+                            <p className="max-h-56 overflow-y-auto rounded-xl border border-[#F1F5F9] bg-[#F9FAFB] p-2.5 text-[12px] leading-relaxed text-[#374151] dark:border-[#282A2C] dark:bg-[#131314] dark:text-[#C4C7C5]">
                                 {remoteCandidate.paper.abstract}
                             </p>
                         </div>
                     )}
 
-                    <div className="space-y-1.5 rounded-xl border border-[#F1F5F9] bg-[#FAFBFC] p-3 text-[12px]">
+                    <div className="space-y-1.5 rounded-xl border border-[#F1F5F9] bg-[#FAFBFC] p-3 text-[12px] dark:border-[#282A2C] dark:bg-[#131314]">
                         <MetaRow label="Year" value={String(remoteCandidate.paper.year ?? '—')} />
                         <MetaRow label="Venue" value={remoteCandidate.paper.venue ?? '—'} />
                         <MetaRow
@@ -532,12 +547,14 @@ export function DetailsDrawer({
                         )}
                         {remoteCandidate.paper.oaPdfUrl && (
                             <div className="flex items-start justify-between gap-2">
-                                <span className="shrink-0 text-[#6B7280]">OA PDF</span>
+                                <span className="shrink-0 text-[#6B7280] dark:text-[#9AA0A6]">
+                                    OA PDF
+                                </span>
                                 <a
                                     href={remoteCandidate.paper.oaPdfUrl}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 truncate text-[#007B83] hover:underline"
+                                    className="inline-flex items-center gap-1 truncate text-[#007B83] hover:underline dark:text-[#78D9EC]"
                                 >
                                     Direct OA link
                                     <ExternalLink className="h-3 w-3 shrink-0" />
@@ -545,12 +562,14 @@ export function DetailsDrawer({
                             </div>
                         )}
                         <div className="flex items-start justify-between gap-2">
-                            <span className="shrink-0 text-[#6B7280]">Canonical</span>
+                            <span className="shrink-0 text-[#6B7280] dark:text-[#9AA0A6]">
+                                Canonical
+                            </span>
                             <a
                                 href={remoteCandidate.paper.canonicalUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex items-center gap-1 truncate text-[#1A73E8] hover:underline"
+                                className="inline-flex items-center gap-1 truncate text-[#1A73E8] hover:underline dark:text-[#8AB4F8]"
                             >
                                 Publisher page
                                 <ExternalLink className="h-3 w-3 shrink-0" />
@@ -574,9 +593,9 @@ function MetaRow({
 }) {
     return (
         <div className="flex items-start justify-between gap-2">
-            <span className="shrink-0 text-[#6B7280]">{label}</span>
+            <span className="shrink-0 text-[#6B7280] dark:text-[#9AA0A6]">{label}</span>
             <span
-                className={`text-right text-[#1F2937] ${mono ? 'font-mono text-[11px]' : ''}`}
+                className={`text-right text-[#1F2937] dark:text-[#E3E3E3] ${mono ? 'font-mono text-[11px]' : ''}`}
                 title={value}
             >
                 {value}

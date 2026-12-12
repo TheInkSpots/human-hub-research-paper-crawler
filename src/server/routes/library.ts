@@ -29,6 +29,10 @@ const PatchPaperBodySchema = z.object({
     discipline: DisciplineSchema.optional(),
     keywords: z.array(z.string().trim().min(1)).optional(),
     title: z.string().trim().min(1).optional(),
+    publisher: z.string().trim().optional(),
+    venue: z.string().trim().optional(),
+    year: z.number().int().min(1000).max(2100).optional(),
+    abstract: z.string().trim().optional(),
 });
 
 export function registerLibraryRoutes(
@@ -48,13 +52,20 @@ export function registerLibraryRoutes(
                 ? q.sort
                 : 'recent';
 
+        const disciplines = splitCsvParam(q.disciplines ?? q.discipline);
+        const publishers = splitCsvParam(q.publishers ?? q.publisher);
+
         return library.listPapers({
-            discipline: typeof q.discipline === 'string' ? q.discipline : undefined,
-            publisher: typeof q.publisher === 'string' ? q.publisher : undefined,
+            query: typeof q.q === 'string' && q.q.trim() ? q.q.trim() : undefined,
+            disciplines: disciplines.length > 0 ? disciplines : undefined,
+            publishers: publishers.length > 0 ? publishers : undefined,
+            author: typeof q.author === 'string' && q.author.trim() ? q.author.trim() : undefined,
+            keywords: splitCsvParam(q.keywords),
             yearFrom: parseIntParam(q.yearFrom),
             yearTo: parseIntParam(q.yearTo),
             format,
             downloadedOnly: parseBoolParam(q.downloadedOnly, true),
+            uploadedOnly: parseBoolParam(q.uploadedOnly, false),
             sort,
             page: parseIntParam(q.page) ?? 1,
             pageSize: parseIntParam(q.pageSize) ?? 50,
@@ -69,11 +80,13 @@ export function registerLibraryRoutes(
         const items = library.searchPapers({
             query: typeof q.q === 'string' ? q.q : undefined,
             keywords: splitCsvParam(q.keywords),
-            subjects: splitCsvParam(q.subjects ?? q.discipline),
+            subjects: splitCsvParam(q.subjects ?? q.disciplines ?? q.discipline),
+            publishers: splitCsvParam(q.publishers ?? q.publisher),
             author: typeof q.author === 'string' ? q.author : undefined,
             yearFrom: parseIntParam(q.yearFrom),
             yearTo: parseIntParam(q.yearTo),
             downloadedOnly: parseBoolParam(q.downloadedOnly, true),
+            uploadedOnly: parseBoolParam(q.uploadedOnly, false),
             format,
             includeFullText: parseBoolParam(q.includeFullText, true),
             matchAny: parseBoolParam(q.matchAny, false),

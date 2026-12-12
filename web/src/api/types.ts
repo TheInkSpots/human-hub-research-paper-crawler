@@ -74,6 +74,7 @@ export interface LibraryPaper {
     artifacts: ArtifactRecord[];
     availability: PaperFileAvailability;
     localStatus: 'downloaded_pdf' | 'downloaded_html' | 'metadata_only';
+    isUserUploaded?: boolean;
     score?: number;
     matchedFields?: string[];
     matchedTerms?: string[];
@@ -109,6 +110,52 @@ export interface LibrarySummary {
     publishers: Array<{ publisher: string; count: number }>;
     years: Array<{ year: number; count: number }>;
     topKeywords: Array<{ keyword: string; count: number }>;
+}
+
+export interface UploadInspectResponse {
+    sha256: string;
+    byteSize: number;
+    pageCount?: number;
+    needsOcr: boolean;
+    duplicateOf: {
+        paperId: string;
+        title: string;
+        sha256: string;
+        format: 'pdf' | 'html';
+    } | null;
+    detectedDoi: string | null;
+    suggested: {
+        title?: string;
+        authors?: Author[];
+        year?: number;
+        venue?: string;
+        publisher?: string;
+        volume?: string;
+        issue?: string;
+        pages?: string;
+        doi?: string;
+        canonicalUrl?: string;
+        discipline?: Discipline;
+        abstract?: string;
+        keywords?: string[];
+    };
+}
+
+export interface UploadPaperMetadataInput {
+    title: string;
+    authors: Author[];
+    year?: number;
+    discipline: Discipline;
+    publisher?: string;
+    venue?: string;
+    volume?: string;
+    issue?: string;
+    pages?: string;
+    doi?: string;
+    canonicalUrl?: string;
+    abstract?: string;
+    keywords: string[];
+    overwriteDuplicate?: boolean;
 }
 
 export interface RemotePaperCandidate {

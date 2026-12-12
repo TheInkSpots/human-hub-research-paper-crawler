@@ -1,4 +1,3 @@
-import { createReadStream, readFileSync, statSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { sanitizeSlug } from '../../schemas.js';
 import type { LibraryService } from '../services/library-service.js';
@@ -9,19 +8,24 @@ export function registerFileRoutes(
 ): void {
     /**
      * Streams a paper PDF with full HTTP 206 Partial Content byte-range support & ETag caching.
+     * Works transparently over both Local Filesystem and Cloudflare R2 ObjectStorage.
      */
     app.get<{ Params: { id: string } }>(
         '/api/papers/:id/pdf',
         async (request, reply) => {
             const paperId = decodeURIComponent(request.params.id);
-            const resolved = library.resolveArtifactFile(paperId, 'pdf');
+            const resolved = library.resolveArtifactObjectKey(paperId, 'pdf');
             if (!resolved) {
                 return reply.code(404).send({ error: `PDF not found for paper: ${paperId}` });
             }
 
-            const stat = statSync(resolved.absPath);
+            const stat = await library.objectStorage.stat(resolved.key);
+            if (!stat) {
+                return reply.code(404).send({ error: `PDF artifact missing in storage: ${paperId}` });
+            }
+
             const totalSize = stat.size;
-            const etag = resolved.sha256 ? `"${resolved.sha256}"` : `"${stat.size}-${stat.mtimeMs}"`;
+            const etag = resolved.sha256 ? `"${resolved.sha256}"` : stat.etag;
 
             if (request.headers['if-none-match'] === etag) {
                 return reply.code(304).send();
@@ -61,16 +65,27 @@ export function registerFileRoutes(
                 }
 
                 const chunkSize = end - start + 1;
+                const stream = await library.objectStorage.createReadStream(resolved.key, {
+                    start,
+                    end,
+                });
+                if (!stream) {
+                    return reply.code(404).send({ error: `PDF stream unavailable: ${paperId}` });
+                }
                 reply
                     .code(206)
                     .header('Content-Range', `bytes ${start}-${end}/${totalSize}`)
                     .header('Content-Length', String(chunkSize));
 
-                return reply.send(createReadStream(resolved.absPath, { start, end }));
+                return reply.send(stream);
             }
 
+            const stream = await library.objectStorage.createReadStream(resolved.key);
+            if (!stream) {
+                return reply.code(404).send({ error: `PDF stream unavailable: ${paperId}` });
+            }
             reply.header('Content-Length', String(totalSize));
-            return reply.send(createReadStream(resolved.absPath));
+            return reply.send(stream);
         },
     );
 
@@ -78,11 +93,18 @@ export function registerFileRoutes(
         '/api/papers/:id/text',
         async (request, reply) => {
             const paperId = decodeURIComponent(request.params.id);
-            const resolved = library.resolveArtifactFile(paperId, 'text');
+            const resolved = library.resolveArtifactObjectKey(paperId, 'text');
             if (!resolved) {
-                return reply.code(404).send({ error: `Extracted text not found for paper: ${paperId}` });
+                return reply
+                    .code(404)
+                    .send({ error: `Extracted text not found for paper: ${paperId}` });
             }
-            const content = readFileSync(resolved.absPath, 'utf8');
+            const content = await library.objectStorage.getText(resolved.key);
+            if (content === null) {
+                return reply
+                    .code(404)
+                    .send({ error: `Extracted text not found for paper: ${paperId}` });
+            }
             return reply
                 .header('Content-Type', 'text/plain; charset=utf-8')
                 .send(content);
@@ -93,11 +115,18 @@ export function registerFileRoutes(
         '/api/papers/:id/markdown',
         async (request, reply) => {
             const paperId = decodeURIComponent(request.params.id);
-            const resolved = library.resolveArtifactFile(paperId, 'markdown');
+            const resolved = library.resolveArtifactObjectKey(paperId, 'markdown');
             if (!resolved) {
-                return reply.code(404).send({ error: `Markdown fulltext not found for paper: ${paperId}` });
+                return reply
+                    .code(404)
+                    .send({ error: `Markdown fulltext not found for paper: ${paperId}` });
             }
-            const content = readFileSync(resolved.absPath, 'utf8');
+            const content = await library.objectStorage.getText(resolved.key);
+            if (content === null) {
+                return reply
+                    .code(404)
+                    .send({ error: `Markdown fulltext not found for paper: ${paperId}` });
+            }
             return reply
                 .header('Content-Type', 'text/markdown; charset=utf-8')
                 .send(content);

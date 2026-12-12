@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import helmet from '@fastify/helmet';
+import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -12,6 +13,7 @@ import { registerFileRoutes } from './routes/files.js';
 import { registerJobRoutes } from './routes/jobs.js';
 import { registerLibraryRoutes } from './routes/library.js';
 import { registerSystemRoutes } from './routes/system.js';
+import { registerUploadRoutes } from './routes/upload.js';
 import {
     AuthStatusService,
     type AuthCheckFn,
@@ -22,11 +24,12 @@ import {
     type DiscoveryServiceDeps,
 } from './services/discovery-service.js';
 import { JobManager, type JobManagerDeps } from './services/job-manager.js';
-import { LibraryService } from './services/library-service.js';
+import { LibraryService, type LibraryServiceOptions } from './services/library-service.js';
 
 export interface CreateWebServerOptions {
     config?: WebServerConfig;
     repository?: PaperRepository;
+    libraryOptions?: LibraryServiceOptions;
     watchCatalog?: boolean;
     logger?: boolean;
     authDeps?: { checkFn?: AuthCheckFn; loginFn?: AuthLoginFn };
@@ -48,10 +51,20 @@ export async function createWebServer(
     options: CreateWebServerOptions = {},
 ): Promise<WebServerHandle> {
     const config = options.config ?? loadWebConfig();
+    const maxUploadBytes = config.maxUploadMb * 1024 * 1024;
 
     const app = Fastify({
         logger: options.logger ?? false,
         bodyLimit: 2 * 1024 * 1024, // 2 MiB JSON payloads
+    });
+
+    // Multipart upload support (PDF uploads up to WEB_MAX_UPLOAD_MB)
+    await app.register(multipart, {
+        limits: {
+            fileSize: maxUploadBytes,
+            files: 1,
+            fields: 20,
+        },
     });
 
     // Security headers tailored for same-origin inline PDF iframe streaming
@@ -77,7 +90,7 @@ export async function createWebServer(
         timeWindow: '1 minute',
     });
 
-    // Enforce HTTP Basic Auth uniformly across all routes (API, PDF streaming, SSE, and static SPA)
+    // Enforce HTTP Basic Auth uniformly across all routes except unauthenticated `/api/health`
     if (config.authEnabled) {
         app.addHook(
             'onRequest',
@@ -85,11 +98,17 @@ export async function createWebServer(
                 expectedUser: config.authUser,
                 expectedPass: config.authPass,
                 maxFailedAttempts: options.authRateLimitMax ?? 10,
+                publicPaths: ['/api/health'],
             }),
         );
     }
 
-    const library = new LibraryService(config.app, options.repository);
+    const library = new LibraryService(config.app, options.repository, {
+        sqliteDbPath: config.sqliteDbPath,
+        storageObjectDriver: config.storageObjectDriver,
+        r2Config: config.r2,
+        ...options.libraryOptions,
+    });
     if (options.watchCatalog !== false) {
         library.startWatching();
     }
@@ -105,9 +124,10 @@ export async function createWebServer(
 
     registerLibraryRoutes(app, library);
     registerFileRoutes(app, library);
+    registerUploadRoutes(app, { library, discovery, maxUploadBytes });
     registerDiscoverRoutes(app, discovery);
     registerJobRoutes(app, jobManager, library);
-    registerSystemRoutes(app, { library, authStatus, jobManager });
+    registerSystemRoutes(app, { config, library, authStatus, jobManager });
 
     // Serve compiled React SPA in production mode if web/dist exists
     const indexHtml = join(config.webDistDir, 'index.html');

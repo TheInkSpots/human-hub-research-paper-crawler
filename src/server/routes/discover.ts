@@ -34,9 +34,7 @@ export function registerDiscoverRoutes(
     app.get('/api/discover', async (request, reply) => {
         const q = request.query as Record<string, unknown>;
         const queryText = typeof q.q === 'string' ? q.q.trim() : '';
-        if (!queryText) {
-            return reply.code(400).send({ error: 'Missing required query parameter: q' });
-        }
+        const author = typeof q.author === 'string' && q.author.trim() ? q.author.trim() : undefined;
 
         const mode = q.mode === 'open' ? 'open' : 'all';
         const rawDisciplines = splitCsv(q.disciplines ?? q.discipline);
@@ -44,24 +42,44 @@ export function registerDiscoverRoutes(
             .map((d) => DisciplineSchema.safeParse(d.toLowerCase()))
             .filter((r) => r.success)
             .map((r) => r.data);
+        const publishers = splitCsv(q.publishers ?? q.publisher);
+        const sources = splitCsv(q.sources);
+        const yearFrom = parseIntOpt(q.yearFrom);
+        const yearTo = parseIntOpt(q.yearTo);
+        const oaOnly = q.oaOnly === 'true' || q.oaOnly === '1';
+
+        const hasAnyFacet = Boolean(
+            disciplines.length > 0 ||
+                publishers.length > 0 ||
+                sources.length > 0 ||
+                author ||
+                yearFrom !== undefined ||
+                yearTo !== undefined ||
+                oaOnly,
+        );
+
+        if (!queryText && !hasAnyFacet) {
+            return reply.code(400).send({
+                error: 'Provide search keywords (q) or at least one filter (discipline, publisher, author, or year).',
+            });
+        }
 
         const sortParsed = SearchSortSchema.safeParse(
             typeof q.sort === 'string' ? q.sort.toLowerCase() : 'relevance',
         );
         const sort = sortParsed.success ? sortParsed.data : 'relevance';
 
-        const oaOnly = q.oaOnly === 'true' || q.oaOnly === '1';
-
         try {
             return await discovery.search({
                 query: queryText,
                 mode,
-                publishers: splitCsv(q.publishers),
-                sources: splitCsv(q.sources),
+                publishers,
+                sources,
                 disciplines: disciplines.length > 0 ? disciplines : undefined,
+                author,
                 sort,
-                yearFrom: parseIntOpt(q.yearFrom),
-                yearTo: parseIntOpt(q.yearTo),
+                yearFrom,
+                yearTo,
                 oaOnly,
                 limit: parseIntOpt(q.limit) ?? 20,
             });

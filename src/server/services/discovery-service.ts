@@ -34,6 +34,7 @@ export interface DiscoverParams {
     publishers?: string[];
     sources?: string[];
     disciplines?: Discipline[];
+    author?: string;
     sort?: SearchSort;
     yearFrom?: number;
     yearTo?: number;
@@ -142,7 +143,6 @@ export class DiscoveryService {
         } else if (accessStrategy === 'open_access') {
             canDownloadNow = true;
         } else {
-            // Paywalled institutional target — allow if CUHK auth is active or unchecked-with-state-file
             if (authSnap.ok || (authSnap.authStateExists && authSnap.status === 'unchecked')) {
                 canDownloadNow = true;
             } else if (!authSnap.authStateExists) {
@@ -169,10 +169,12 @@ export class DiscoveryService {
             params.disciplines && params.disciplines.length > 0
                 ? params.disciplines
                 : ['humanities'];
+        const trimmedQuery = params.query.trim();
 
         if (params.mode === 'open') {
             const res = await this.searchOpenDatabasesFn({
-                query: params.query,
+                query: trimmedQuery,
+                author: params.author,
                 sources: params.sources && params.sources.length > 0 ? params.sources : undefined,
                 discipline: disciplines[0] ?? 'humanities',
                 yearFrom: params.yearFrom,
@@ -191,7 +193,7 @@ export class DiscoveryService {
 
             return {
                 mode: 'open',
-                query: params.query,
+                query: trimmedQuery,
                 provider: 'open_databases',
                 candidates: sortedPapers.map((p) => this.annotateCandidate(p)),
                 sourceCounts: res.sourceCounts,
@@ -203,10 +205,11 @@ export class DiscoveryService {
         const notices: string[] = [];
         const searchQuery = SearchQuerySchema.parse({
             discipline: disciplines[0] ?? 'humanities',
-            disciplines,
+            disciplines: params.disciplines && params.disciplines.length > 0 ? params.disciplines : undefined,
             publishers:
                 params.publishers && params.publishers.length > 0 ? params.publishers : undefined,
-            terms: [params.query],
+            author: params.author?.trim() || undefined,
+            terms: trimmedQuery ? [trimmedQuery] : [],
             sort: params.sort ?? 'relevance',
             yearFrom: params.yearFrom,
             yearTo: params.yearTo,
@@ -224,7 +227,7 @@ export class DiscoveryService {
 
         return {
             mode: 'all',
-            query: params.query,
+            query: trimmedQuery,
             provider: usedCrossrefFallback ? 'crossref_fallback' : 'openalex',
             candidates: papers.map((p) => this.annotateCandidate(p)),
             warnings: [],

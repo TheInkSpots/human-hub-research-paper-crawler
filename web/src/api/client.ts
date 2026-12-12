@@ -12,13 +12,16 @@ import type {
     OnlineMode,
     PaperMetadata,
     RemotePaperCandidate,
+    UploadInspectResponse,
+    UploadPaperMetadataInput,
 } from './types';
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+    const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
     const res = await fetch(url, {
         credentials: 'same-origin',
         headers: {
-            ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+            ...(init?.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
             ...(init?.headers ?? {}),
         },
         ...init,
@@ -26,13 +29,21 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 
     if (!res.ok) {
         let message = `HTTP ${res.status}`;
+        let existingPaperId: string | undefined;
         try {
-            const data = (await res.json()) as { error?: string };
+            const data = (await res.json()) as { error?: string; existingPaperId?: string };
             if (data?.error) message = data.error;
+            existingPaperId = data?.existingPaperId;
         } catch {
             // keep default status message
         }
-        throw new Error(message);
+        const err = new Error(message) as Error & {
+            status?: number;
+            existingPaperId?: string;
+        };
+        err.status = res.status;
+        err.existingPaperId = existingPaperId;
+        throw err;
     }
 
     return (await res.json()) as T;
@@ -60,23 +71,34 @@ export async function fetchPaperMarkdown(paperId: string): Promise<string> {
 }
 
 export function fetchLibrary(params: {
+    q?: string;
     discipline?: string;
     publisher?: string;
+    publishers?: string[];
+    author?: string;
     yearFrom?: string;
     yearTo?: string;
     format?: string;
     downloadedOnly?: boolean;
+    uploadedOnly?: boolean;
     sort?: string;
     page?: number;
     pageSize?: number;
 }): Promise<LibraryListResponse> {
     const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
     if (params.discipline && params.discipline !== 'all') sp.set('discipline', params.discipline);
-    if (params.publisher) sp.set('publisher', params.publisher);
+    const pubs = [
+        ...(params.publishers ?? []),
+        ...(params.publisher ? [params.publisher] : []),
+    ].filter(Boolean);
+    if (pubs.length > 0) sp.set('publishers', pubs.join(','));
+    if (params.author) sp.set('author', params.author);
     if (params.yearFrom) sp.set('yearFrom', params.yearFrom);
     if (params.yearTo) sp.set('yearTo', params.yearTo);
     if (params.format) sp.set('format', params.format);
     if (params.downloadedOnly !== undefined) sp.set('downloadedOnly', String(params.downloadedOnly));
+    if (params.uploadedOnly) sp.set('uploadedOnly', 'true');
     if (params.sort) sp.set('sort', params.sort);
     if (params.page) sp.set('page', String(params.page));
     if (params.pageSize) sp.set('pageSize', String(params.pageSize));
@@ -84,21 +106,32 @@ export function fetchLibrary(params: {
 }
 
 export function searchLibrary(params: {
-    q: string;
+    q?: string;
     discipline?: string;
+    publisher?: string;
+    publishers?: string[];
+    author?: string;
     yearFrom?: string;
     yearTo?: string;
     format?: string;
     downloadedOnly?: boolean;
+    uploadedOnly?: boolean;
     limit?: number;
 }): Promise<LibrarySearchResponse> {
     const sp = new URLSearchParams();
     if (params.q) sp.set('q', params.q);
     if (params.discipline && params.discipline !== 'all') sp.set('subjects', params.discipline);
+    const pubs = [
+        ...(params.publishers ?? []),
+        ...(params.publisher ? [params.publisher] : []),
+    ].filter(Boolean);
+    if (pubs.length > 0) sp.set('publishers', pubs.join(','));
+    if (params.author) sp.set('author', params.author);
     if (params.yearFrom) sp.set('yearFrom', params.yearFrom);
     if (params.yearTo) sp.set('yearTo', params.yearTo);
     if (params.format) sp.set('format', params.format);
     if (params.downloadedOnly !== undefined) sp.set('downloadedOnly', String(params.downloadedOnly));
+    if (params.uploadedOnly) sp.set('uploadedOnly', 'true');
     sp.set('limit', String(params.limit ?? 50));
     return apiFetch<LibrarySearchResponse>(`/api/library/search?${sp.toString()}`);
 }
@@ -113,7 +146,15 @@ export function fetchPaperDetail(paperId: string): Promise<LibraryPaperDetail> {
 
 export function patchPaper(
     paperId: string,
-    body: { discipline?: Discipline; keywords?: string[]; title?: string },
+    body: {
+        discipline?: Discipline;
+        keywords?: string[];
+        title?: string;
+        publisher?: string;
+        venue?: string;
+        year?: number;
+        abstract?: string;
+    },
 ): Promise<LibraryPaperDetail> {
     return apiFetch<LibraryPaperDetail>(`/api/papers/${encodeURIComponent(paperId)}`, {
         method: 'PATCH',
@@ -133,16 +174,39 @@ export function deletePaper(paperId: string): Promise<{ deleted: boolean; id: st
     });
 }
 
+export function inspectUploadPdf(file: File): Promise<UploadInspectResponse> {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return apiFetch<UploadInspectResponse>('/api/papers/upload/inspect', {
+        method: 'POST',
+        body: fd,
+    });
+}
+
+export function uploadPaper(
+    file: File,
+    metadata: UploadPaperMetadataInput,
+): Promise<{ paper: LibraryPaperDetail; sha256: string }> {
+    const fd = new FormData();
+    fd.append('metadata', JSON.stringify(metadata));
+    fd.append('file', file, file.name);
+    return apiFetch<{ paper: LibraryPaperDetail; sha256: string }>('/api/papers/upload', {
+        method: 'POST',
+        body: fd,
+    });
+}
+
 export function fetchDiscoverPresets(): Promise<DiscoverPresets> {
     return apiFetch<DiscoverPresets>('/api/discover/presets');
 }
 
 export function searchDiscover(params: {
-    q: string;
+    q?: string;
     mode: OnlineMode;
     publishers?: string[];
     sources?: string[];
     disciplines?: string[];
+    author?: string;
     sort?: 'relevance' | 'citations';
     yearFrom?: string;
     yearTo?: string;
@@ -150,7 +214,7 @@ export function searchDiscover(params: {
     limit?: number;
 }): Promise<DiscoverResponse> {
     const sp = new URLSearchParams();
-    sp.set('q', params.q);
+    if (params.q && params.q.trim()) sp.set('q', params.q.trim());
     sp.set('mode', params.mode);
     if (params.publishers && params.publishers.length > 0) {
         sp.set('publishers', params.publishers.join(','));
@@ -161,6 +225,9 @@ export function searchDiscover(params: {
     if (params.disciplines && params.disciplines.length > 0) {
         const clean = params.disciplines.filter((d) => d !== 'all');
         if (clean.length > 0) sp.set('disciplines', clean.join(','));
+    }
+    if (params.author && params.author.trim()) {
+        sp.set('author', params.author.trim());
     }
     if (params.sort) sp.set('sort', params.sort);
     if (params.yearFrom) sp.set('yearFrom', params.yearFrom);

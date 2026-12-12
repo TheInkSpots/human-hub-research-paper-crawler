@@ -24,7 +24,8 @@ export const SearchQuerySchema = z.object({
     discipline: DisciplineSchema.default('humanities'),
     disciplines: z.array(DisciplineSchema).optional(),
     publishers: z.array(z.string().trim().min(1)).optional(),
-    terms: z.array(z.string().trim().min(1)).min(1),
+    author: z.string().trim().min(1).optional(),
+    terms: z.array(z.string().trim().min(1)).default([]),
     yearFrom: z.number().int().min(1400).max(2100).optional(),
     yearTo: z.number().int().min(1400).max(2100).optional(),
     openAccessOnly: z.boolean().default(false),
@@ -179,7 +180,23 @@ export function sanitizeSlug(paperId: string): string {
     return paperId
         .replace(/^doi:/, '')
         .replace(/^url:/, 'url_')
+        .replace(/^upload:/, 'upload_')
         .replace(/[^a-zA-Z0-9._-]+/g, '_')
         .replace(/^_+|_+$/g, '')
         .slice(0, 120);
+}
+
+/**
+ * Generates a readable, deterministic storage folder slug from title + paper ID.
+ */
+export function slugifyTitle(title: string, paperId: string): string {
+    const base = title
+        .normalize('NFD')
+        .replace(/\p{Diacritic}/gu, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 64);
+    const suffix = createHash('sha256').update(paperId).digest('hex').slice(0, 8);
+    return base ? `${base}-${suffix}` : sanitizeSlug(paperId);
 }

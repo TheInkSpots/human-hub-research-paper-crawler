@@ -215,9 +215,8 @@ export async function resolveDoiViaCrossref(
 }
 
 /**
- * Searches Crossref Works API with publisher member filtering, year bounds, and optional
- * citation-count re-ranking on top relevant matches. Used automatically as a resilient fallback
- * whenever OpenAlex throttles anonymous searches (HTTP 429/503).
+ * Searches Crossref Works API with publisher member filtering, author queries, year bounds,
+ * and optional citation-count re-ranking. Supports keyword-less facet-only discovery.
  */
 export async function searchCrossref(
     query: SearchQuery,
@@ -238,7 +237,17 @@ export async function searchCrossref(
     const missingDisciplineTerms = targetDisciplines.filter((d) => !lowerQuery.includes(d));
     const bibliographicQuery = [queryText, ...missingDisciplineTerms].join(' ').trim();
 
-    url.searchParams.set('query.bibliographic', bibliographicQuery);
+    if (bibliographicQuery) {
+        url.searchParams.set('query.bibliographic', bibliographicQuery);
+    }
+    if (query.author && query.author.trim()) {
+        url.searchParams.set('query.author', query.author.trim());
+    }
+    if (!queryText && (query.sort === 'citations' || !bibliographicQuery)) {
+        url.searchParams.set('sort', 'is-referenced-by-count');
+        url.searchParams.set('order', 'desc');
+    }
+
     const desiredRows =
         query.sort === 'citations'
             ? Math.min(Math.max(query.maxResults * 3, 40), 100)
@@ -299,7 +308,7 @@ export async function searchCrossref(
         });
     }
 
-    if (query.sort === 'citations') {
+    if (query.sort === 'citations' || !queryText) {
         papers.sort((a, b) => (b.citationCount ?? 0) - (a.citationCount ?? 0));
     }
 
