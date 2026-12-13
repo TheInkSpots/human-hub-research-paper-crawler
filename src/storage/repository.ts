@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import {
     ArtifactRecordSchema,
@@ -41,6 +41,7 @@ export class PaperRepository {
     }
 
     private loadCatalog(): void {
+        this.index.clear();
         if (!existsSync(this.catalogPath)) return;
         const lines = readFileSync(this.catalogPath, 'utf8').split(/\r?\n/);
         for (const line of lines) {
@@ -55,6 +56,13 @@ export class PaperRepository {
                 // Skip corrupted catalog line rather than crashing
             }
         }
+    }
+
+    /**
+     * Reloads `catalog.jsonl` from disk into memory (used when external CLI commands update the catalog).
+     */
+    public reloadCatalog(): void {
+        this.loadCatalog();
     }
 
     private flushCatalog(): void {
@@ -129,6 +137,54 @@ export class PaperRepository {
         this.index.set(mergedMetadata.id, entry);
         this.flushCatalog();
         return entry;
+    }
+
+    /**
+     * Replaces editable fields (such as discipline or keywords) for an existing catalog entry.
+     */
+    public patchMetadata(
+        paperId: string,
+        patch: Partial<Pick<PaperMetadata, 'discipline' | 'keywords' | 'title' | 'venue' | 'publisher'>>,
+    ): CatalogEntry | null {
+        const existing = this.index.get(paperId);
+        if (!existing) return null;
+
+        const updatedMeta = PaperMetadataSchema.parse({
+            ...existing.metadata,
+            ...patch,
+        });
+
+        const updated: CatalogEntry = {
+            metadata: updatedMeta,
+            artifacts: existing.artifacts,
+        };
+
+        const paperDir = this.getPaperDir(updatedMeta);
+        writeFileAtomic(
+            join(paperDir, 'metadata.json'),
+            JSON.stringify(updated, null, 2) + '\n',
+        );
+
+        this.index.set(paperId, updated);
+        this.flushCatalog();
+        return updated;
+    }
+
+    /**
+     * Removes a paper from the catalog and deletes its local paper directory.
+     */
+    public removePaper(paperId: string): boolean {
+        const existing = this.index.get(paperId);
+        if (!existing) return false;
+
+        const paperDir = this.getPaperDir(existing.metadata);
+        if (existsSync(paperDir)) {
+            rmSync(paperDir, { recursive: true, force: true });
+        }
+
+        this.index.delete(paperId);
+        this.flushCatalog();
+        return true;
     }
 
     /**

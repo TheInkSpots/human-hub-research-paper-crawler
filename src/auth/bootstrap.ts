@@ -23,7 +23,38 @@ export interface AuthBootstrapOptions {
     interactiveConfirm?: boolean;
 }
 
-const DEFAULT_CUHK_ENTRY_URL = 'https://www.cambridge.org/core';
+export const DEFAULT_CUHK_ENTRY_URL = 'https://www.cambridge.org/core';
+
+/**
+ * Builds the verified CUHK Easy Access (EZproxy) login entry URL using the configured proxy prefix.
+ */
+export function getCuhkLoginEntryUrl(cuhkProxyPrefix: string): string {
+    return toCuhkEasyAccessUrl(DEFAULT_CUHK_ENTRY_URL, cuhkProxyPrefix);
+}
+
+/**
+ * Returns true only after CUHK EZproxy + SSO/2FA completes and the browser lands on
+ * an authenticated proxied publisher subdomain (or EZproxy menu), ignoring intermediate
+ * about:blank, CUHK STS, Microsoft 2FA, Duo, or /login redirect pages.
+ */
+export function isAuthenticatedCuhkProxyUrl(urlString: string): boolean {
+    try {
+        const parsed = new URL(urlString);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        if (isLoginRedirectUrl(urlString)) return false;
+        if (urlString.includes('lib.cuhk.edu.hk/en/use/off-campus')) return false;
+        const host = parsed.hostname.toLowerCase();
+        if (!isCuhkProxyHost(host)) return false;
+
+        const isBareGateway = /^easyaccess\d*\.lib\.cuhk\.edu\.hk$/i.test(host);
+        if (isBareGateway) {
+            return /^\/menu(?:\/|$)/i.test(parsed.pathname);
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
 
 /**
  * Interactive headed Playwright session bootstrap for CUHK Login + 2FA.
@@ -36,19 +67,28 @@ export async function runAuthLogin(
     mkdirSync(dirname(config.authStatePath), { recursive: true });
     mkdirSync(config.authProfileDir, { recursive: true });
 
-    const entryUrl = toCuhkEasyAccessUrl(DEFAULT_CUHK_ENTRY_URL, config.cuhkProxyPrefix);
+    const entryUrl = getCuhkLoginEntryUrl(config.cuhkProxyPrefix);
 
     console.log('\n=== CUHK Institutional Auth Bootstrap ===');
     console.log(`Proxy entry URL : ${entryUrl}`);
     console.log(`State output    : ${config.authStatePath}`);
     console.log('1. Complete your CUHK ID login and 2FA approval in the opened Chromium window.');
-    console.log('2. Optionally sign into any extra publisher tabs (e.g., ScienceDirect / ProQuest).');
-    console.log('3. Return to this terminal and press ENTER once logged in to save the session.\n');
+    if (options.interactiveConfirm !== false) {
+        console.log('2. Optionally sign into any extra publisher tabs (e.g., ScienceDirect / ProQuest).');
+        console.log('3. Return to this terminal and press ENTER once logged in to save the session.\n');
+    } else {
+        console.log('2. The session will be saved automatically once CUHK EZproxy redirects to the publisher.\n');
+    }
 
     const context = await chromium.launchPersistentContext(config.authProfileDir, {
         headless: false,
         acceptDownloads: true,
         viewport: { width: 1280, height: 860 },
+    });
+
+    let contextClosed = false;
+    context.on('close', () => {
+        contextClosed = true;
     });
 
     try {
@@ -58,26 +98,44 @@ export async function runAuthLogin(
         });
 
         for (const extraUrl of options.extraUrls ?? []) {
+            if (contextClosed) break;
             const tab = await context.newPage();
             await tab.goto(extraUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {
                 // Non-fatal: user can interact with the tab directly
             });
         }
 
+        let authenticated = false;
         if (options.interactiveConfirm !== false) {
             const rl = createInterface({ input, output });
             try {
                 await rl.question('Press ENTER after completing CUHK login & 2FA in Chromium... ');
+                authenticated = true;
             } finally {
                 rl.close();
             }
         } else {
-            // Auto-wait up to 3 minutes for the main page to leave the SSO/login domain
-            const deadline = Date.now() + 180_000;
-            while (Date.now() < deadline) {
-                if (!isLoginRedirectUrl(page.url())) break;
-                await page.waitForTimeout(2_000);
+            // Auto-wait up to 5 minutes for any open tab to finish CUHK SSO/2FA and land on a proxied host
+            const deadline = Date.now() + 300_000;
+            while (Date.now() < deadline && !contextClosed) {
+                const openPages = context.pages().filter((p) => !p.isClosed());
+                if (openPages.length === 0) break;
+
+                if (openPages.some((p) => isAuthenticatedCuhkProxyUrl(p.url()))) {
+                    authenticated = true;
+                    // Give EZproxy/publisher cookies a brief moment to settle before capturing state
+                    await new Promise((resolve) => setTimeout(resolve, 1_500));
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 1_000));
             }
+        }
+
+        if (contextClosed || !authenticated) {
+            return {
+                statePath: config.authStatePath,
+                cookieCount: 0,
+            };
         }
 
         const state = await context.storageState({ path: config.authStatePath });
@@ -91,7 +149,11 @@ export async function runAuthLogin(
             cookieCount: state.cookies.length,
         };
     } finally {
-        await context.close();
+        if (!contextClosed) {
+            await context.close().catch(() => {
+                // Ignore if already closed by user
+            });
+        }
     }
 }
 

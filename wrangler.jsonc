@@ -1,0 +1,50 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "human-hub-library",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "containers": [
+    {
+      "class_name": "HumanHubContainer",
+      "image": "./Dockerfile",
+      "max_instances": 1,
+      "instance_type": "basic"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "HUMAN_HUB_CONTAINER",
+        "class_name": "HumanHubContainer"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["HumanHubContainer"]
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "LIBRARY_DB",
+      "database_name": "human-hub-library-db",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "LIBRARY_BUCKET",
+      "bucket_name": "human-hub-papers"
+    }
+  ],
+  "vars": {
+    "WEB_HOST": "0.0.0.0",
+    "WEB_PORT": "8080",
+    "WEB_TRUST_PROXY": "true",
+    "STORAGE_DB_DRIVER": "sqlite",
+    "STORAGE_OBJECT_DRIVER": "r2",
+    "WEB_PLAYWRIGHT_ENABLED": "false"
+  }
+}

@@ -180,6 +180,7 @@ export function getDefaultOpenSourcesForDiscipline(discipline: Discipline): stri
 
 export interface OpenDatabaseSearchOptions {
     query: string;
+    author?: string;
     sources?: string[];
     discipline?: Discipline;
     yearFrom?: number;
@@ -290,12 +291,17 @@ const DoajResponseSchema = z.object({
 export async function searchDoaj(
     options: Pick<
         OpenDatabaseSearchOptions,
-        'query' | 'discipline' | 'yearFrom' | 'yearTo' | 'limit' | 'contactEmail' | 'fetchImpl'
+        'query' | 'author' | 'discipline' | 'yearFrom' | 'yearTo' | 'limit' | 'contactEmail' | 'fetchImpl'
     >,
 ): Promise<PaperMetadata[]> {
     const fetchFn = options.fetchImpl ?? fetch;
     const limit = Math.min(options.limit ?? 10, 50);
-    const url = new URL(`https://doaj.org/api/search/articles/${encodeURIComponent(options.query)}`);
+    const parts: string[] = [];
+    if (options.query.trim()) parts.push(options.query.trim());
+    if (options.author?.trim()) parts.push(`bibjson.author.name:"${options.author.trim().replace(/"/g, "")}"`);
+    if (parts.length === 0 && options.discipline) parts.push(options.discipline);
+    const doajQuery = parts.join(" AND ") || "*";
+    const url = new URL(`https://doaj.org/api/search/articles/${encodeURIComponent(doajQuery)}`);
     url.searchParams.set('pageSize', String(Math.min(limit * 2, 50)));
 
     const res = await fetchFn(url, {
@@ -499,13 +505,17 @@ function mapZenodoRecordToMetadata(
 export async function searchZenodo(
     options: Pick<
         OpenDatabaseSearchOptions,
-        'query' | 'discipline' | 'yearFrom' | 'yearTo' | 'limit' | 'contactEmail' | 'fetchImpl'
+        'query' | 'author' | 'discipline' | 'yearFrom' | 'yearTo' | 'limit' | 'contactEmail' | 'fetchImpl'
     >,
 ): Promise<PaperMetadata[]> {
     const fetchFn = options.fetchImpl ?? fetch;
     const limit = Math.min(options.limit ?? 10, 50);
     const url = new URL('https://zenodo.org/api/records');
-    url.searchParams.set('q', options.query);
+    const parts: string[] = [];
+    if (options.query.trim()) parts.push(options.query.trim());
+    if (options.author?.trim()) parts.push(`creators.name:"${options.author.trim().replace(/"/g, "")}"`);
+    if (parts.length === 0 && options.discipline) parts.push(options.discipline);
+    if (parts.length > 0) url.searchParams.set('q', parts.join(" AND "));
     url.searchParams.set('type', 'publication');
     url.searchParams.set('access_right', 'open');
     url.searchParams.set('size', String(Math.min(limit * 2, 50)));
@@ -572,6 +582,7 @@ export async function searchCore(
     options: Pick<
         OpenDatabaseSearchOptions,
         | 'query'
+        | 'author'
         | 'discipline'
         | 'yearFrom'
         | 'yearTo'
@@ -584,7 +595,11 @@ export async function searchCore(
     const fetchFn = options.fetchImpl ?? fetch;
     const limit = Math.min(options.limit ?? 10, 50);
     const url = new URL('https://api.core.ac.uk/v3/search/works');
-    url.searchParams.set('q', options.query);
+    const coreParts: string[] = [];
+    if (options.query.trim()) coreParts.push(options.query.trim());
+    if (options.author?.trim()) coreParts.push(`authors:"${options.author.trim().replace(/"/g, "")}"`);
+    if (coreParts.length === 0 && options.discipline) coreParts.push(options.discipline);
+    url.searchParams.set('q', coreParts.join(" AND ") || "humanities");
     url.searchParams.set('limit', String(limit));
 
     const headers: Record<string, string> = {
@@ -767,7 +782,7 @@ async function searchOpenAlexBatchedSources(
     presets: OpenDatabasePreset[],
     options: Pick<
         OpenDatabaseSearchOptions,
-        'query' | 'discipline' | 'yearFrom' | 'yearTo' | 'limit' | 'contactEmail' | 'openalexApiKey' | 'retryDelayMs' | 'fetchImpl'
+        'query' | 'author' | 'discipline' | 'yearFrom' | 'yearTo' | 'limit' | 'contactEmail' | 'openalexApiKey' | 'retryDelayMs' | 'fetchImpl'
     >,
 ): Promise<PaperMetadata[]> {
     const allSourceIds = Array.from(
@@ -777,11 +792,18 @@ async function searchOpenAlexBatchedSources(
 
     const limit = Math.min(options.limit ?? 15, 50);
     const url = new URL('https://api.openalex.org/works');
-    url.searchParams.set('search', options.query);
+    if (options.query.trim()) {
+        url.searchParams.set('search', options.query.trim());
+        url.searchParams.set('sort', 'relevance_score:desc');
+    } else {
+        url.searchParams.set('sort', 'cited_by_count:desc');
+    }
     url.searchParams.set('per-page', String(limit));
-    url.searchParams.set('sort', 'relevance_score:desc');
 
     const filters: string[] = [`locations.source.id:${allSourceIds.join('|')}`];
+    if (options.author?.trim()) {
+        filters.push(`raw_author_name.search:${options.author.trim().replace(/[,:|]/g, " ")}`);
+    }
     if (options.yearFrom) filters.push(`from_publication_date:${options.yearFrom}-01-01`);
     if (options.yearTo) filters.push(`to_publication_date:${options.yearTo}-12-31`);
     url.searchParams.set('filter', filters.join(','));
@@ -809,16 +831,23 @@ async function searchOpenAlexBatchedSources(
 async function searchOpenAlexGeneralOa(
     options: Pick<
         OpenDatabaseSearchOptions,
-        'query' | 'discipline' | 'yearFrom' | 'yearTo' | 'limit' | 'contactEmail' | 'openalexApiKey' | 'retryDelayMs' | 'fetchImpl'
+        'query' | 'author' | 'discipline' | 'yearFrom' | 'yearTo' | 'limit' | 'contactEmail' | 'openalexApiKey' | 'retryDelayMs' | 'fetchImpl'
     >,
 ): Promise<PaperMetadata[]> {
     const limit = Math.min(options.limit ?? 10, 50);
     const url = new URL('https://api.openalex.org/works');
-    url.searchParams.set('search', options.query);
+    if (options.query.trim()) {
+        url.searchParams.set('search', options.query.trim());
+        url.searchParams.set('sort', 'relevance_score:desc');
+    } else {
+        url.searchParams.set('sort', 'cited_by_count:desc');
+    }
     url.searchParams.set('per-page', String(limit));
-    url.searchParams.set('sort', 'relevance_score:desc');
 
     const filters: string[] = ['is_oa:true'];
+    if (options.author?.trim()) {
+        filters.push(`raw_author_name.search:${options.author.trim().replace(/[,:|]/g, " ")}`);
+    }
     if (options.discipline && options.discipline !== 'humanities') {
         const concepts = DISCIPLINE_CONCEPT_IDS[options.discipline] ?? [];
         if (concepts.length > 0) {

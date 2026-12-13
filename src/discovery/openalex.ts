@@ -333,10 +333,55 @@ async function fetchOpenAlexWithRetry(
     return res;
 }
 
+const authorIdCache = new Map<string, { ids: string[]; expiresAt: number }>();
+
+/**
+ * Resolves an author name into top matching OpenAlex Author IDs (`A...`) with 1h caching.
+ */
+export async function resolveOpenAlexAuthorIds(
+    authorName: string,
+    options: OpenAlexClientOptions = {},
+): Promise<string[]> {
+    const cleaned = authorName.trim();
+    if (!cleaned) return [];
+    const cacheKey = cleaned.toLowerCase();
+    const cached = authorIdCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() && !options.fetchImpl) {
+        return cached.ids;
+    }
+
+    const fetchFn = options.fetchImpl ?? fetch;
+    try {
+        const url = new URL('https://api.openalex.org/authors');
+        url.searchParams.set('search', cleaned);
+        url.searchParams.set('per-page', '3');
+        url.searchParams.set('select', 'id,display_name');
+        if (options.contactEmail) url.searchParams.set('mailto', options.contactEmail);
+        if (options.apiKey) url.searchParams.set('api_key', options.apiKey);
+
+        const res = await fetchFn(url, {
+            headers: {
+                Accept: 'application/json',
+                'User-Agent': `human-hub-research-paper/1.0 (mailto:${options.contactEmail ?? 'researcher@example.edu'})`,
+            },
+        });
+        if (!res.ok) return [];
+        const json = (await res.json()) as { results?: Array<{ id?: string }> };
+        const ids = (json.results ?? [])
+            .map((r) => r.id?.split('/').pop()?.toUpperCase() ?? '')
+            .filter((id) => /^A\d+$/.test(id));
+        if (!options.fetchImpl) {
+            authorIdCache.set(cacheKey, { ids, expiresAt: Date.now() + 60 * 60_000 });
+        }
+        return ids;
+    } catch {
+        return [];
+    }
+}
+
 /**
  * Resolves publisher names, aliases (e.g. `cambridge`, `springer`, `brill`), or OpenAlex IDs (`P...`)
- * into OpenAlex publisher IDs for server-side filtering. Unknown publisher names are looked up
- * dynamically via the OpenAlex `/publishers` API with local string-matching fallback.
+ * into OpenAlex publisher IDs for server-side filtering.
  */
 export async function resolveOpenAlexPublishers(
     publishers: string[],
@@ -351,7 +396,6 @@ export async function resolveOpenAlexPublishers(
         if (!cleaned) continue;
         const key = cleaned.toLowerCase();
 
-        // Direct OpenAlex Publisher ID (e.g. P4310311721)
         if (/^p\d+$/i.test(cleaned)) {
             ids.add(cleaned.toUpperCase());
             continue;
@@ -363,7 +407,6 @@ export async function resolveOpenAlexPublishers(
             continue;
         }
 
-        // Dynamic lookup via OpenAlex /publishers API
         let resolvedViaApi = false;
         try {
             const url = new URL('https://api.openalex.org/publishers');
@@ -408,8 +451,8 @@ export async function resolveOpenAlexPublishers(
 
 /**
  * Searches OpenAlex Works API using structured SearchQuery parameters, including
- * optional discipline concept filtering, publisher lineage filtering, and citation re-ranking.
- * Automatically falls back to the Crossref Works API if OpenAlex throttles anonymous search (HTTP 429/503).
+ * keyword-less facet-only discovery (discipline, publisher, author, year, OA).
+ * Automatically falls back to the Crossref Works API if OpenAlex throttles anonymous search.
  */
 export async function searchOpenAlex(
     query: SearchQuery,
@@ -417,7 +460,22 @@ export async function searchOpenAlex(
 ): Promise<PaperMetadata[]> {
     const url = new URL('https://api.openalex.org/works');
 
-    url.searchParams.set('search', query.terms.join(' '));
+    const searchText = query.terms.join(' ').trim();
+    const hasSearchText = searchText.length > 0;
+
+    if (hasSearchText) {
+        url.searchParams.set('search', searchText);
+        url.searchParams.set('sort', 'relevance_score:desc');
+    } else {
+        // OpenAlex requires non-relevance sort when `search` is omitted
+        url.searchParams.set('sort', 'cited_by_count:desc');
+        if (query.sort === 'relevance' && options.onNotice) {
+            options.onNotice(
+                'No keywords entered — browsing top-cited works matching your active filters.',
+            );
+        }
+    }
+
     const perPage =
         query.sort === 'citations'
             ? Math.min(Math.max(query.maxResults * 3, 40), 100)
@@ -426,7 +484,6 @@ export async function searchOpenAlex(
                   100,
               );
     url.searchParams.set('per-page', String(perPage));
-    url.searchParams.set('sort', 'relevance_score:desc');
 
     const filters: string[] = [];
 
@@ -457,6 +514,19 @@ export async function searchOpenAlex(
             );
         }
         fallbackPatterns = resolved.fallbackPatterns;
+    }
+
+    // Apply author filter via OpenAlex Author ID lookup (fallback to raw_author_name.search)
+    if (query.author && query.author.trim()) {
+        const authorIds = await resolveOpenAlexAuthorIds(query.author, options);
+        if (authorIds.length > 0) {
+            filters.push(`authorships.author.id:${authorIds.join('|')}`);
+        } else {
+            const safeAuthor = query.author.replace(/[,:|]/g, ' ').trim();
+            if (safeAuthor) {
+                filters.push(`raw_author_name.search:${safeAuthor}`);
+            }
+        }
     }
 
     if (query.yearFrom) {
@@ -522,7 +592,7 @@ export async function searchOpenAlex(
         if (query.sort !== 'citations' && papers.length >= query.maxResults) break;
     }
 
-    if (query.sort === 'citations') {
+    if (query.sort === 'citations' || !hasSearchText) {
         papers.sort((a, b) => (b.citationCount ?? 0) - (a.citationCount ?? 0));
     }
 
