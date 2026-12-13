@@ -74,9 +74,14 @@ export function loadWebConfig(
     const cfD1Id = process.env.CF_D1_DATABASE_ID?.trim();
     const cfApiToken = process.env.CF_API_TOKEN?.trim();
 
+    const host = overrides?.host ?? process.env.WEB_HOST ?? '127.0.0.1';
+    const playwrightEnabled =
+        overrides?.playwrightEnabled ?? parseBool(process.env.WEB_PLAYWRIGHT_ENABLED, true);
+    const isLocalhost = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+
     return {
         app,
-        host: overrides?.host ?? process.env.WEB_HOST ?? '127.0.0.1',
+        host,
         port: overrides?.port ?? parseIntRange(process.env.WEB_PORT, 3000, 1, 65535),
         authEnabled:
             overrides?.authEnabled ?? parseBool(process.env.WEB_AUTH_ENABLED, true),
@@ -86,7 +91,7 @@ export function loadWebConfig(
         jobsFilePath: overrides?.jobsFilePath ?? resolve(app.dataDir, 'web-jobs.json'),
         allowWebAuthBootstrap:
             overrides?.allowWebAuthBootstrap ??
-            parseBool(process.env.ALLOW_WEB_AUTH_BOOTSTRAP, false),
+            parseBool(process.env.ALLOW_WEB_AUTH_BOOTSTRAP, isLocalhost && playwrightEnabled),
         authCheckTtlMs: overrides?.authCheckTtlMs ?? 5 * 60_000,
         storageDbDriver,
         sqliteDbPath:
@@ -97,8 +102,7 @@ export function loadWebConfig(
         storageObjectDriver,
         maxUploadMb:
             overrides?.maxUploadMb ?? parseIntRange(process.env.WEB_MAX_UPLOAD_MB, 100, 1, 500),
-        playwrightEnabled:
-            overrides?.playwrightEnabled ?? parseBool(process.env.WEB_PLAYWRIGHT_ENABLED, true),
+        playwrightEnabled,
         r2:
             overrides?.r2 ??
             (r2Endpoint && r2Bucket && r2AccessKeyId && r2SecretAccessKey

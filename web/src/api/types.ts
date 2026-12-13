@@ -196,7 +196,9 @@ export interface AuthStatus {
     authStateExists: boolean;
     checkedAt: string | null;
     checking: boolean;
+    loggingIn?: boolean;
     canTriggerLocalLogin: boolean;
+    loginUrl?: string;
 }
 
 export type JobStatus =

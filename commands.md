@@ -1,3 +1,48 @@
+Omit `--publishers` (searches **all publishers**) and omit `--year-from` / `--year-to` (searches **all time**). Because [`handleDownload`](file:///Users/workspace/human-hub-research-paper/src/main.ts#L489-L493) requires `--query` or `--keywords` in the CLI, pass `--query "archaeology"`.
+
+### 1. All Publishers (with CUHK EZproxy)
+
+**Preview first (`--dry-run`):**
+```bash
+pnpm start download \
+  --discipline archaeology \
+  --query "archaeology" \
+  --sort citations \
+  --limit 20 \
+  --interval 5 \
+  --auth-mode ezproxy \
+  --dry-run
+```
+
+**Run paced download (20 papers, 1 paper every 5 min ≈ 95 min total with ±15% jitter):**
+```bash
+pnpm start download \
+  --discipline archaeology \
+  --query "archaeology" \
+  --sort citations \
+  --limit 20 \
+  --interval 5 \
+  --auth-mode ezproxy
+```
+
+> **Notes:**
+> - Remove `--sort citations` if you prefer relevance sorting instead of most-cited landmark papers.
+> - Make sure your CUHK session is active first (`pnpm run auth:check`, or `pnpm run auth:login` if expired).
+
+---
+
+### 2. Free Open-Access Only (Zero University Login)
+
+If you want only legal Open-Access PDFs across all supported free OA databases without CUHK EZproxy:
+```bash
+pnpm start open \
+  --discipline archaeology \
+  --query "archaeology" \
+  --sources all \
+  --limit 20 \
+  --interval 5
+```
+
 # 2. See all supported free open-access research databases
 pnpm start open --list-sources
 
@@ -61,6 +106,16 @@ pnpm start download \
   --interval 1 \
   --limit 5 \
   --auth-mode ezproxy
+
+pnpm start download \ --publishers cambridge,oxford,springer,elsevier,brill,degruyter,muse,pdcnet,tandf,wiley,sage,uchicago \
+  --discipline philosophy \
+  --query "Aristotle practical wisdom phronesis" \
+  --sort citations \
+  --limit 20 \
+  --interval 2 \
+  --auth-mode ezproxy \
+  --dry-run
+
 
 # Download 1 paper every 5 minutes (recommended for Cambridge / Brill / MUSE)
 pnpm start download \

@@ -7,6 +7,8 @@ import {
     FolderOpen,
     HardDrive,
     Library,
+    Loader2,
+    LogIn,
     Plus,
     RefreshCw,
     ShieldAlert,
@@ -24,12 +26,14 @@ interface SidebarProps {
     authStatus?: AuthStatus;
     activeJobsCount: number;
     refreshingAuth: boolean;
+    loggingInAuth: boolean;
     onSelectLibraryFolder: (discipline: string) => void;
     onSelectMyUploads: () => void;
     onSelectNav: (nav: ActiveNav) => void;
     onOpenUpload: () => void;
     onOpenImport: () => void;
     onRefreshAuth: () => void;
+    onLoginCuhk: () => void;
 }
 
 const DISCIPLINES = [
@@ -47,15 +51,32 @@ export function Sidebar({
     authStatus,
     activeJobsCount,
     refreshingAuth,
+    loggingInAuth,
     onSelectLibraryFolder,
     onSelectMyUploads,
     onSelectNav,
     onOpenUpload,
     onOpenImport,
     onRefreshAuth,
+    onLoginCuhk,
 }: SidebarProps) {
     const authOk = Boolean(authStatus?.ok);
     const authExists = Boolean(authStatus?.authStateExists);
+    const isLoggingIn = loggingInAuth || Boolean(authStatus?.loggingIn);
+    const isExpired =
+        authStatus?.status === 'auth_expired' ||
+        authStatus?.status === 'expired' ||
+        authStatus?.status === 'proxy_bounced';
+
+    const authStatusLabel = authOk
+        ? 'CUHK Connected'
+        : isLoggingIn
+          ? 'CUHK Logging In…'
+          : isExpired
+            ? 'CUHK Expired'
+            : authExists
+              ? 'CUHK Unverified'
+              : 'Open-Access Only';
 
     return (
         <aside className="flex h-full w-60 shrink-0 flex-col border-r border-[#E5E7EB] bg-[#F8FAFD] px-3 py-3 select-none dark:border-[#333639] dark:bg-[#131314]">
@@ -212,22 +233,18 @@ export function Sidebar({
                         <span className="flex items-center gap-1.5 text-[12px] font-medium text-[#1F2937] dark:text-[#E3E3E3]">
                             {authOk ? (
                                 <ShieldCheck className="h-3.5 w-3.5 text-[#137333] dark:text-[#81C995]" />
+                            ) : isLoggingIn ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1A73E8] dark:text-[#8AB4F8]" />
                             ) : (
                                 <ShieldAlert className="h-3.5 w-3.5 text-[#B06000] dark:text-[#FDD663]" />
                             )}
-                            <span>
-                                {authOk
-                                    ? 'CUHK Connected'
-                                    : authExists
-                                      ? 'CUHK Unverified'
-                                      : 'Open-Access Only'}
-                            </span>
+                            <span>{authStatusLabel}</span>
                         </span>
                         <button
                             type="button"
                             onClick={onRefreshAuth}
-                            disabled={refreshingAuth}
-                            title="Verify CUHK institutional session"
+                            disabled={refreshingAuth || isLoggingIn}
+                            title="Verify CUHK institutional session (launches EZproxy login if expired)"
                             className="rounded-md p-1 text-[#5F6368] hover:bg-[#F3F4F6] disabled:opacity-50 dark:text-[#9AA0A6] dark:hover:bg-[#282A2C]"
                         >
                             <RefreshCw
@@ -238,10 +255,33 @@ export function Sidebar({
                     <p className="mt-1 text-[11px] leading-snug text-[#5F6368] dark:text-[#9AA0A6]">
                         {authOk
                             ? 'EZproxy active for paywalled journals.'
-                            : authExists
-                              ? authStatus?.reason ?? 'Click refresh to verify CUHK cookies.'
-                              : 'Free OA ready. Run pnpm run auth:login for CUHK.'}
+                            : isLoggingIn
+                              ? 'Complete CUHK ID + 2FA in the opened EZproxy browser window…'
+                              : authExists
+                                ? authStatus?.reason ??
+                                  'Click refresh or log in via CUHK EZproxy.'
+                                : 'Free OA ready. Log in via CUHK EZproxy for paywalled journals.'}
                     </p>
+                    {!authOk && (
+                        <button
+                            type="button"
+                            onClick={onLoginCuhk}
+                            disabled={isLoggingIn}
+                            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#1A73E8] px-2.5 py-1.5 text-[11.5px] font-medium text-white shadow-2xs transition hover:bg-[#1557B0] disabled:opacity-60 dark:bg-[#8AB4F8] dark:text-[#131314] dark:hover:bg-[#A8C7FA]"
+                        >
+                            {isLoggingIn ? (
+                                <>
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                    <span>Waiting for CUHK 2FA…</span>
+                                </>
+                            ) : (
+                                <>
+                                    <LogIn className="h-3 w-3" />
+                                    <span>Login via CUHK EZproxy</span>
+                                </>
+                            )}
+                        </button>
+                    )}
                 </div>
 
                 <div className="px-1.5">

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { isAuthenticatedCuhkProxyUrl } from '../src/auth/bootstrap.js';
 import type { PaperMetadata } from '../src/schemas.js';
 import { createWebServer } from '../src/server/app.js';
 import { loadWebConfig } from '../src/server/config.js';
@@ -418,6 +419,201 @@ describe('Version 2 Features — SQLite FTS5, Facet Search, PDF Upload & Health 
                 assert.equal(dupJson.existingPaperId, uploaded.paper.id);
             } finally {
                 await app.close();
+            }
+        } finally {
+            rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it('supports CUHK EZproxy login bootstrap, deduplication, status auto-refresh, and non-localhost fallback', async () => {
+        // 1. Post-2FA proxied URL matcher rejects intermediate login/MFA pages and accepts proxied hosts
+        assert.equal(isAuthenticatedCuhkProxyUrl('about:blank'), false);
+        assert.equal(
+            isAuthenticatedCuhkProxyUrl(
+                'https://easyaccess1.lib.cuhk.edu.hk/login?qurl=https%3A%2F%2Fwww.cambridge.org%2Fcore',
+            ),
+            false,
+        );
+        assert.equal(isAuthenticatedCuhkProxyUrl('https://sts.cuhk.edu.hk/adfs/ls/'), false);
+        assert.equal(isAuthenticatedCuhkProxyUrl('https://login.microsoftonline.com/common'), false);
+        assert.equal(
+            isAuthenticatedCuhkProxyUrl('https://www.lib.cuhk.edu.hk/en/use/off-campus'),
+            false,
+        );
+        assert.equal(
+            isAuthenticatedCuhkProxyUrl('https://www-cambridge-org.easyaccess1.lib.cuhk.edu.hk/core'),
+            true,
+        );
+        assert.equal(
+            isAuthenticatedCuhkProxyUrl('https://easyaccess1.lib.cuhk.edu.hk/menu'),
+            true,
+        );
+
+        const tmpDir = mkdtempSync(join(tmpdir(), 'v2-cuhk-auth-test-'));
+        try {
+            const config = makeTestConfig(tmpDir);
+            const repo = new PaperRepository({
+                dataDir: config.app.dataDir,
+                papersDir: config.app.papersDir,
+                catalogPath: config.app.catalogPath,
+            });
+
+            let finishLogin!: () => void;
+            let loginInvocations = 0;
+            const loginGate = new Promise<void>((resolve) => {
+                finishLogin = resolve;
+            });
+
+            const { app } = await createWebServer({
+                config,
+                repository: repo,
+                watchCatalog: false,
+                authDeps: {
+                    loginFn: async (appCfg) => {
+                        loginInvocations += 1;
+                        await loginGate;
+                        mkdirSync(dirname(appCfg.authStatePath), { recursive: true });
+                        writeFileSync(appCfg.authStatePath, JSON.stringify({ cookies: [] }), 'utf8');
+                        return { statePath: appCfg.authStatePath, cookieCount: 3 };
+                    },
+                    checkFn: async () => ({
+                        ok: true,
+                        finalUrl: 'https://www-cambridge-org.easyaccess1.lib.cuhk.edu.hk/core',
+                        status: 'ok',
+                        proxied: true,
+                    }),
+                },
+            });
+
+            try {
+                const auth = { authorization: basicAuthHeader('admin', 'P@ssW0rd') };
+
+                // Localhost default enables canTriggerLocalLogin and exposes verified EZproxy loginUrl
+                const initialRes = await app.inject({
+                    method: 'GET',
+                    url: '/api/system/auth-status',
+                    headers: auth,
+                });
+                assert.equal(initialRes.statusCode, 200);
+                const initial = initialRes.json() as {
+                    ok: boolean;
+                    canTriggerLocalLogin: boolean;
+                    loggingIn: boolean;
+                    loginUrl: string;
+                };
+                assert.equal(initial.ok, false);
+                assert.equal(initial.canTriggerLocalLogin, true);
+                assert.equal(initial.loggingIn, false);
+                assert.match(initial.loginUrl, /^https:\/\/easyaccess\d*\.lib\.cuhk\.edu\.hk\/login\?qurl=/);
+
+                // First POST /api/system/auth-login starts login
+                const login1 = await app.inject({
+                    method: 'POST',
+                    url: '/api/system/auth-login',
+                    headers: auth,
+                });
+                assert.equal(login1.statusCode, 200);
+                const login1Json = login1.json() as { started: boolean; alreadyRunning?: boolean; loginUrl: string };
+                assert.equal(login1Json.started, true);
+                assert.equal(login1Json.alreadyRunning, undefined);
+                assert.equal(login1Json.loginUrl, initial.loginUrl);
+
+                // Second concurrent POST deduplicates cleanly without opening a second browser
+                const login2 = await app.inject({
+                    method: 'POST',
+                    url: '/api/system/auth-login',
+                    headers: auth,
+                });
+                const login2Json = login2.json() as { started: boolean; alreadyRunning?: boolean };
+                assert.equal(login2Json.started, true);
+                assert.equal(login2Json.alreadyRunning, true);
+                assert.equal(loginInvocations, 1);
+
+                // While login is in progress, snapshot reports loggingIn: true
+                const during = (
+                    await app.inject({
+                        method: 'GET',
+                        url: '/api/system/auth-status',
+                        headers: auth,
+                    })
+                ).json() as { loggingIn: boolean };
+                assert.equal(during.loggingIn, true);
+
+                // Finish login -> AuthStatusService auto-refreshes to ok: true & loggingIn: false
+                finishLogin();
+                let finalStatus = { ok: false, loggingIn: true, proxied: false };
+                for (let i = 0; i < 30; i++) {
+                    finalStatus = (
+                        await app.inject({
+                            method: 'GET',
+                            url: '/api/system/auth-status',
+                            headers: auth,
+                        })
+                    ).json() as { ok: boolean; loggingIn: boolean; proxied: boolean };
+                    if (!finalStatus.loggingIn && finalStatus.ok) break;
+                    await new Promise((r) => setTimeout(r, 20));
+                }
+                assert.equal(finalStatus.ok, true);
+                assert.equal(finalStatus.proxied, true);
+                assert.equal(finalStatus.loggingIn, false);
+            } finally {
+                await app.close();
+            }
+
+            // Remote / non-localhost host disables Playwright bootstrap and returns loginUrl fallback
+            const remoteConfig = loadWebConfig({
+                host: '0.0.0.0',
+                authEnabled: true,
+                authUser: 'admin',
+                authPass: 'P@ssW0rd',
+                webDistDir: join(tmpDir, 'no-dist'),
+                jobsFilePath: join(tmpDir, 'data', 'web-jobs-remote.json'),
+                sqliteDbPath: join(tmpDir, 'data', 'library-remote.db'),
+                app: {
+                    rootDir: tmpDir,
+                    dataDir: join(tmpDir, 'data'),
+                    papersDir: join(tmpDir, 'data', 'papers'),
+                    catalogPath: join(tmpDir, 'data', 'catalog.jsonl'),
+                    exportsDir: join(tmpDir, 'data', 'exports'),
+                    authStatePath: join(tmpDir, 'auth', 'missing.json'),
+                },
+            });
+            let remoteLoginCalled = false;
+            const { app: remoteApp } = await createWebServer({
+                config: remoteConfig,
+                repository: repo,
+                watchCatalog: false,
+                authDeps: {
+                    loginFn: async () => {
+                        remoteLoginCalled = true;
+                        return { statePath: '', cookieCount: 0 };
+                    },
+                },
+            });
+            try {
+                const auth = { authorization: basicAuthHeader('admin', 'P@ssW0rd') };
+                const statusRes = (
+                    await remoteApp.inject({
+                        method: 'GET',
+                        url: '/api/system/auth-status',
+                        headers: auth,
+                    })
+                ).json() as { canTriggerLocalLogin: boolean; loginUrl: string };
+                assert.equal(statusRes.canTriggerLocalLogin, false);
+                assert.match(statusRes.loginUrl, /easyaccess\d*\.lib\.cuhk\.edu\.hk\/login\?qurl=/);
+
+                const loginRes = (
+                    await remoteApp.inject({
+                        method: 'POST',
+                        url: '/api/system/auth-login',
+                        headers: auth,
+                    })
+                ).json() as { started: boolean; loginUrl: string };
+                assert.equal(loginRes.started, false);
+                assert.equal(loginRes.loginUrl, statusRes.loginUrl);
+                assert.equal(remoteLoginCalled, false);
+            } finally {
+                await remoteApp.close();
             }
         } finally {
             rmSync(tmpDir, { recursive: true, force: true });

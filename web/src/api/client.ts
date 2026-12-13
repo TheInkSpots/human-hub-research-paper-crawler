@@ -280,7 +280,12 @@ export function fetchAuthStatus(refresh = false): Promise<AuthStatus> {
     return apiFetch<AuthStatus>(`/api/system/auth-status${refresh ? '?refresh=1' : ''}`);
 }
 
-export function triggerLocalAuthLogin(): Promise<{ started: boolean; message: string }> {
+export function triggerLocalAuthLogin(): Promise<{
+    started: boolean;
+    alreadyRunning?: boolean;
+    loginUrl?: string;
+    message: string;
+}> {
     return apiFetch('/api/system/auth-login', { method: 'POST' });
 }
 

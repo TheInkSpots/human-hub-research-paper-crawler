@@ -9,7 +9,7 @@ import {
     Loader2,
     RefreshCw,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     cancelDownloadJob,
     enqueueDownloadJob,
@@ -21,9 +21,11 @@ import {
     fetchPaperDetail,
     searchDiscover,
     searchLibrary,
+    triggerLocalAuthLogin,
 } from './api/client';
 import type {
     ActiveNav,
+    AuthStatus,
     DownloadJob,
     JobsListResponse,
     LibraryPaper,
@@ -137,7 +139,7 @@ export default function App() {
 
     useEffect(() => {
         if (!toast) return;
-        const t = setTimeout(() => setToast(null), 3500);
+        const t = setTimeout(() => setToast(null), 4000);
         return () => clearTimeout(t);
     }, [toast]);
 
@@ -221,7 +223,25 @@ export default function App() {
         queryKey: ['auth-status'],
         queryFn: () => fetchAuthStatus(false),
         staleTime: 1000 * 60 * 5,
+        refetchInterval: (q) => (q.state.data?.loggingIn ? 2500 : false),
     });
+
+    const wasLoggingInRef = useRef(false);
+    useEffect(() => {
+        const data = authStatusQuery.data;
+        if (!data) return;
+        const currentlyLoggingIn = Boolean(data.loggingIn);
+        if (wasLoggingInRef.current && !currentlyLoggingIn) {
+            if (data.ok) {
+                setAuthExpiredNotice(null);
+                void queryClient.invalidateQueries({ queryKey: ['discover'] });
+                showToast('CUHK institutional session connected!');
+            } else {
+                showToast(data.reason ?? 'CUHK login did not complete. Try again when ready.');
+            }
+        }
+        wasLoggingInRef.current = currentlyLoggingIn;
+    }, [authStatusQuery.data, queryClient, showToast]);
 
     const jobsQuery = useQuery({
         queryKey: ['jobs'],
@@ -276,7 +296,7 @@ export default function App() {
         es.addEventListener('job:auth_expired', (e: MessageEvent) => {
             handleJobEvent(e);
             setAuthExpiredNotice(
-                'CUHK institutional session expired during download. Run pnpm run auth:login in your terminal, then refresh CUHK status.',
+                'CUHK institutional session expired during download. Click "Login via CUHK EZproxy" to reconnect.',
             );
             void queryClient.invalidateQueries({ queryKey: ['auth-status'] });
         });
@@ -391,7 +411,35 @@ export default function App() {
         retry: false,
     });
 
-    // Mutations: Refresh Auth, Quick Download, Cancel Job
+    // Mutations: CUHK EZproxy Login, Refresh Auth, Quick Download, Cancel Job
+    const loginAuthMutation = useMutation({
+        mutationFn: () => triggerLocalAuthLogin(),
+        onSuccess: (res) => {
+            showToast(res.message);
+            if (res.started) {
+                queryClient.setQueryData<AuthStatus | undefined>(['auth-status'], (prev) =>
+                    prev ? { ...prev, loggingIn: true } : prev,
+                );
+                void queryClient.invalidateQueries({ queryKey: ['auth-status'] });
+            } else if (res.loginUrl) {
+                window.open(res.loginUrl, '_blank', 'noopener,noreferrer');
+            }
+        },
+        onError: (err: Error) => showToast(`CUHK login launch failed: ${err.message}`),
+    });
+
+    const handleLoginCuhk = useCallback(() => {
+        const current = authStatusQuery.data;
+        if (current && !current.canTriggerLocalLogin && current.loginUrl) {
+            window.open(current.loginUrl, '_blank', 'noopener,noreferrer');
+            showToast(
+                'Opened CUHK EZproxy login in a new tab. For remote servers, sync cookies via "pnpm run auth:login" locally and click Refresh.',
+            );
+            return;
+        }
+        loginAuthMutation.mutate();
+    }, [authStatusQuery.data, loginAuthMutation, showToast]);
+
     const refreshAuthMutation = useMutation({
         mutationFn: () => fetchAuthStatus(true),
         onSuccess: (status) => {
@@ -400,8 +448,20 @@ export default function App() {
             if (status.ok) {
                 setAuthExpiredNotice(null);
                 showToast('CUHK institutional session verified.');
-            } else {
-                showToast(status.reason ?? 'CUHK session not active (Free OA still available).');
+            } else if (!status.loggingIn) {
+                if (status.canTriggerLocalLogin) {
+                    loginAuthMutation.mutate();
+                } else if (status.loginUrl) {
+                    window.open(status.loginUrl, '_blank', 'noopener,noreferrer');
+                    showToast(
+                        status.reason ??
+                            'CUHK session unverified. Opened CUHK EZproxy login in a new tab.',
+                    );
+                } else {
+                    showToast(
+                        status.reason ?? 'CUHK session not active (Free OA still available).',
+                    );
+                }
             }
         },
         onError: (err: Error) => showToast(`Auth check failed: ${err.message}`),
@@ -556,6 +616,7 @@ export default function App() {
                 authStatus={authStatusQuery.data}
                 activeJobsCount={jobsQuery.data?.activeCount ?? 0}
                 refreshingAuth={refreshAuthMutation.isPending}
+                loggingInAuth={loginAuthMutation.isPending}
                 onSelectLibraryFolder={handleSelectLibraryFolder}
                 onSelectMyUploads={handleSelectMyUploads}
                 onSelectNav={handleSelectNav}
@@ -565,6 +626,7 @@ export default function App() {
                 }}
                 onOpenImport={() => setShowImportModal(true)}
                 onRefreshAuth={() => refreshAuthMutation.mutate()}
+                onLoginCuhk={handleLoginCuhk}
             />
 
             {/* Main Column (Topbar + Content + Optional Details Drawer) */}
@@ -601,6 +663,13 @@ export default function App() {
                             <span>{authExpiredNotice}</span>
                         </div>
                         <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={handleLoginCuhk}
+                                className="rounded-full bg-[#1A73E8] px-3 py-1 text-[11.5px] font-medium text-white shadow-2xs hover:bg-[#1557B0] dark:bg-[#8AB4F8] dark:text-[#131314]"
+                            >
+                                Login via CUHK EZproxy
+                            </button>
                             <button
                                 type="button"
                                 onClick={() => refreshAuthMutation.mutate()}

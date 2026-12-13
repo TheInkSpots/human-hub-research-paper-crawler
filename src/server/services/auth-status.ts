@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { runAuthCheck, runAuthLogin } from '../../auth/bootstrap.js';
+import { getCuhkLoginEntryUrl, runAuthCheck, runAuthLogin } from '../../auth/bootstrap.js';
 import type { WebServerConfig } from '../config.js';
 
 export interface AuthStatusDTO {
@@ -10,7 +10,16 @@ export interface AuthStatusDTO {
     authStateExists: boolean;
     checkedAt: string | null;
     checking: boolean;
+    loggingIn: boolean;
     canTriggerLocalLogin: boolean;
+    loginUrl: string;
+}
+
+export interface TriggerLocalLoginResult {
+    started: boolean;
+    alreadyRunning?: boolean;
+    loginUrl: string;
+    message: string;
 }
 
 export type AuthCheckFn = typeof runAuthCheck;
@@ -23,6 +32,7 @@ export class AuthStatusService {
     private cached: AuthStatusDTO | null = null;
     private cachedAtMs = 0;
     private inFlight: Promise<AuthStatusDTO> | null = null;
+    private loginInFlight: Promise<void> | null = null;
 
     constructor(
         webConfig: WebServerConfig,
@@ -34,32 +44,54 @@ export class AuthStatusService {
     }
 
     private isLocalhost(): boolean {
-        return this.webConfig.host === '127.0.0.1' || this.webConfig.host === 'localhost';
+        return (
+            this.webConfig.host === '127.0.0.1' ||
+            this.webConfig.host === 'localhost' ||
+            this.webConfig.host === '::1'
+        );
+    }
+
+    private canTriggerLocalLogin(): boolean {
+        return (
+            this.webConfig.allowWebAuthBootstrap &&
+            this.webConfig.playwrightEnabled &&
+            this.isLocalhost()
+        );
+    }
+
+    private getLoginUrl(): string {
+        return getCuhkLoginEntryUrl(this.webConfig.app.cuhkProxyPrefix);
+    }
+
+    private withLiveFlags(dto: AuthStatusDTO): AuthStatusDTO {
+        return {
+            ...dto,
+            authStateExists: existsSync(this.webConfig.app.authStatePath),
+            checking: Boolean(this.inFlight),
+            loggingIn: Boolean(this.loginInFlight),
+            canTriggerLocalLogin: this.canTriggerLocalLogin(),
+            loginUrl: this.getLoginUrl(),
+        };
     }
 
     public getSnapshot(): AuthStatusDTO {
         const authStateExists = existsSync(this.webConfig.app.authStatePath);
         if (this.cached) {
-            return {
-                ...this.cached,
-                authStateExists,
-                checking: Boolean(this.inFlight),
-                canTriggerLocalLogin:
-                    this.webConfig.allowWebAuthBootstrap && this.isLocalhost(),
-            };
+            return this.withLiveFlags(this.cached);
         }
         return {
             ok: false,
             proxied: false,
             status: authStateExists ? 'unchecked' : 'missing_state',
             reason: authStateExists
-                ? 'Click refresh to verify CUHK institutional session.'
-                : 'No CUHK auth session found. Run "pnpm run auth:login" to enable paywalled downloads.',
+                ? 'Click refresh to verify CUHK session or log in via CUHK EZproxy.'
+                : 'No CUHK auth session found. Log in via CUHK EZproxy to enable paywalled downloads.',
             authStateExists,
             checkedAt: null,
             checking: Boolean(this.inFlight),
-            canTriggerLocalLogin:
-                this.webConfig.allowWebAuthBootstrap && this.isLocalhost(),
+            loggingIn: Boolean(this.loginInFlight),
+            canTriggerLocalLogin: this.canTriggerLocalLogin(),
+            loginUrl: this.getLoginUrl(),
         };
     }
 
@@ -73,16 +105,17 @@ export class AuthStatusService {
                 ok: false,
                 proxied: false,
                 status: 'missing_state',
-                reason: 'No CUHK auth state found. Free Open-Access downloads still work without login; run "pnpm run auth:login" for CUHK institutional access.',
+                reason: 'No CUHK auth state found. Free Open-Access downloads still work without login; log in via CUHK EZproxy for institutional access.',
                 authStateExists: false,
                 checkedAt: new Date(now).toISOString(),
                 checking: false,
-                canTriggerLocalLogin:
-                    this.webConfig.allowWebAuthBootstrap && this.isLocalhost(),
+                loggingIn: Boolean(this.loginInFlight),
+                canTriggerLocalLogin: this.canTriggerLocalLogin(),
+                loginUrl: this.getLoginUrl(),
             };
             this.cached = missing;
             this.cachedAtMs = now;
-            return missing;
+            return this.withLiveFlags(missing);
         }
 
         if (
@@ -90,11 +123,7 @@ export class AuthStatusService {
             this.cached &&
             now - this.cachedAtMs < this.webConfig.authCheckTtlMs
         ) {
-            return {
-                ...this.cached,
-                authStateExists,
-                checking: Boolean(this.inFlight),
-            };
+            return this.withLiveFlags(this.cached);
         }
 
         if (this.inFlight) {
@@ -115,8 +144,9 @@ export class AuthStatusService {
                     authStateExists: true,
                     checkedAt: new Date().toISOString(),
                     checking: false,
-                    canTriggerLocalLogin:
-                        this.webConfig.allowWebAuthBootstrap && this.isLocalhost(),
+                    loggingIn: Boolean(this.loginInFlight),
+                    canTriggerLocalLogin: this.canTriggerLocalLogin(),
+                    loginUrl: this.getLoginUrl(),
                 };
                 this.cached = dto;
                 this.cachedAtMs = Date.now();
@@ -130,8 +160,9 @@ export class AuthStatusService {
                     authStateExists: existsSync(this.webConfig.app.authStatePath),
                     checkedAt: new Date().toISOString(),
                     checking: false,
-                    canTriggerLocalLogin:
-                        this.webConfig.allowWebAuthBootstrap && this.isLocalhost(),
+                    loggingIn: Boolean(this.loginInFlight),
+                    canTriggerLocalLogin: this.canTriggerLocalLogin(),
+                    loginUrl: this.getLoginUrl(),
                 };
                 this.cached = dto;
                 this.cachedAtMs = Date.now();
@@ -151,36 +182,60 @@ export class AuthStatusService {
             status: 'expired',
             reason:
                 reason ??
-                'CUHK institutional session expired. Refresh via "pnpm run auth:login".',
+                'CUHK institutional session expired. Log in via CUHK EZproxy to reconnect.',
             authStateExists: existsSync(this.webConfig.app.authStatePath),
             checkedAt: new Date().toISOString(),
             checking: false,
-            canTriggerLocalLogin:
-                this.webConfig.allowWebAuthBootstrap && this.isLocalhost(),
+            loggingIn: Boolean(this.loginInFlight),
+            canTriggerLocalLogin: this.canTriggerLocalLogin(),
+            loginUrl: this.getLoginUrl(),
         };
         this.cachedAtMs = Date.now();
     }
 
-    public async triggerLocalLogin(): Promise<{ started: boolean; message: string }> {
-        if (!this.isLocalhost() || !this.webConfig.allowWebAuthBootstrap) {
+    public async triggerLocalLogin(): Promise<TriggerLocalLoginResult> {
+        const loginUrl = this.getLoginUrl();
+
+        if (!this.canTriggerLocalLogin()) {
             return {
                 started: false,
+                loginUrl,
                 message:
-                    'Interactive web login bootstrap is disabled. Run "pnpm run auth:login" in your terminal, then click Refresh Status.',
+                    'Local Playwright login window is unavailable on this host. Open the CUHK EZproxy login URL or run "pnpm run auth:login" locally, then refresh status.',
             };
         }
 
-        // Launch non-blocking so HTTP request returns immediately while Playwright opens locally
-        void this.loginFn(this.webConfig.app, { interactiveConfirm: false })
-            .then(() => this.getStatus({ refresh: true }))
-            .catch(() => {
-                // Ignore if user closed browser early
-            });
+        if (this.loginInFlight) {
+            return {
+                started: true,
+                alreadyRunning: true,
+                loginUrl,
+                message:
+                    'CUHK EZproxy login browser window is already open. Complete login + 2FA in Chromium to connect automatically.',
+            };
+        }
+
+        // Launch non-blocking so the HTTP request returns immediately while headed Chromium opens
+        this.loginInFlight = (async () => {
+            try {
+                await this.loginFn(this.webConfig.app, { interactiveConfirm: false });
+            } catch {
+                // Ignore if user closed the login browser early or timed out
+            } finally {
+                try {
+                    await this.getStatus({ refresh: true });
+                } catch {
+                    // Keep last known status
+                }
+                this.loginInFlight = null;
+            }
+        })();
 
         return {
             started: true,
+            loginUrl,
             message:
-                'Opened local CUHK login browser window. Complete login + 2FA, close the window, then click Refresh Status.',
+                'Opened CUHK EZproxy login window. Complete CUHK login + 2FA in Chromium — status will update automatically.',
         };
     }
 }
